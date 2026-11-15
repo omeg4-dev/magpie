@@ -26,6 +26,9 @@ __all__ = [
     "suggest",
     "command",
     "start",
+    "ANIME_MODEL",
+    "bleed",
+    "sharpen",
 ]
 
 BINARY = "realesrgan-ncnn-vulkan"
@@ -226,6 +229,69 @@ def command(
         "png",
         "-v",
     ]
+
+
+#: Trained on flat-shaded drawings: crisp outlines and clean gradients, which is
+#: what emoji are. It is also about twice as fast as the photo model.
+ANIME_MODEL = "realesrgan-x4plus-anime"
+
+
+def bleed(image: Image.Image) -> Image.Image:
+    """The RGB of an RGBA picture, with every transparent pixel given the colour
+    of the nearest visible ones (pull-push over a premultiplied mip chain).
+
+    Font bitmaps keep black under transparent pixels; upscaled as they are, that
+    black bleeds into the edge and leaves a dark fringe once alpha is reapplied.
+    """
+    image = image.convert("RGBA")
+    levels = [image]
+    while min(levels[-1].size) > 1:
+        w, h = levels[-1].size
+        half = levels[-1].convert("RGBa").resize((max(1, w // 2), max(1, h // 2)), Image.BOX)
+        levels.append(half.convert("RGBA"))
+    fill = levels[-1].convert("RGB")
+    for level in reversed(levels[:-1]):
+        up = fill.resize(level.size, Image.BILINEAR)
+        seen = level.getchannel("A").point(lambda v: 255 if v else 0)
+        fill = Image.composite(level.convert("RGB"), up, seen)
+    return fill
+
+
+def sharpen(image: Image.Image, model: str = ANIME_MODEL, timeout: float = 60) -> Image.Image:
+    """Blocking 4x AI upscale of a small RGBA picture, alpha included.
+
+    Colour and alpha both go through the network (in one run, so the model loads
+    once): a Lanczos-scaled alpha would put soft edges back around crisp colour.
+    """
+    bin_path = binary()
+    if bin_path is None:
+        raise UpscaleError(f"{BINARY} is not installed")
+    image = image.convert("RGBA")
+    w, h = image.size
+    with tempfile.TemporaryDirectory(prefix="magpie-sharpen-") as tmp:
+        src, dst = Path(tmp, "in"), Path(tmp, "out")
+        src.mkdir()
+        dst.mkdir()
+        bleed(image).save(src / "rgb.png")
+        image.getchannel("A").convert("RGB").save(src / "alpha.png")
+        try:
+            done = subprocess.run(
+                [bin_path, "-i", str(src), "-o", str(dst), "-n", model, "-s", "4",
+                 "-g", "0", "-f", "png"],
+                capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise UpscaleError(f"upscale timed out after {timeout:.0f} s") from exc
+        try:
+            with Image.open(dst / "rgb.png") as rgb_file, Image.open(dst / "alpha.png") as a_file:
+                out = rgb_file.convert("RGB")
+                alpha = a_file.convert("L")
+        except OSError as exc:
+            tail = "\n".join(done.stderr.strip().splitlines()[-5:])
+            raise UpscaleError(f"upscale failed (exit {done.returncode}): {tail}") from exc
+    if out.size != (w * 4, h * 4) or alpha.size != out.size:
+        raise UpscaleError(f"unexpected tool output size {out.size}, expected {(w * 4, h * 4)}")
+    out.putalpha(alpha)
+    return out
 
 
 def start(

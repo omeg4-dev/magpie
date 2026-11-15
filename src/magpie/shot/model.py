@@ -561,5 +561,12 @@ class Doc:
         self.items = self._redo.pop()
         return True
 
+    def every_item(self):
+        """The live objects and every copy held by undo/redo, e.g. to swap a
+        sticker's pixels everywhere it appears."""
+        yield from self.items
+        for snapshot in (*self._undo, *self._redo):
+            yield from snapshot
+
     def _snapshot(self) -> list[Item]:
         return copy.deepcopy(self.items)

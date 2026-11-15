@@ -240,6 +240,7 @@ class Editor(Gtk.Window):
         self.picker = EmojiPicker(recents_path)
         self.picker.set_parent(self._tool_buttons[Tool.STICKER])
         self.picker.connect("picked", self._sticker_picked)
+        self.picker.connect("sharpened", self._sticker_sharpened)
         self.picker.connect("closed", self._picker_closed)
 
     def _rail(self) -> Gtk.Widget:
@@ -1053,6 +1054,16 @@ class Editor(Gtk.Window):
         self.doc.add(item)
         self._tool_buttons[Tool.SELECT].set_active(True)
         self._select(item)
+
+    def _sticker_sharpened(self, _picker, surface, char: str, platform: str) -> None:
+        # Not a checkpoint: same emoji, same place, only crisper pixels.
+        hit = False
+        for item in self.doc.every_item():
+            if isinstance(item, Sticker) and item.char == char and item.platform == platform:
+                item.surface = surface
+                hit = True
+        if hit:
+            self.canvas.queue_draw()
 
     # -- editing commands ---------------------------------------------------
 

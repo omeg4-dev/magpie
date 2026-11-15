@@ -10,9 +10,11 @@ own font, and what is placed on the screenshot is exactly that picture.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import gi
+from PIL import Image
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -45,7 +47,11 @@ GROUP_ICONS = {
 
 
 class EmojiPicker(Gtk.Popover):
-    __gsignals__ = {"picked": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str))}
+    #: picked(surface, char, platform_id): place it now.
+    #: sharpened(surface, char, platform_id): an AI-upscaled picture of an emoji
+    #: picked earlier is ready; swap it in for the soft one.
+    __gsignals__ = {"picked": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
+                    "sharpened": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str))}
 
     def __init__(self, recents_path: Path | None = None) -> None:
         super().__init__()
@@ -62,6 +68,7 @@ class EmojiPicker(Gtk.Popover):
         self._holding = False                       # several changes under way: refill once
         self.group: str | None = None
         self.platform = self._load_platform()
+        self._sharpening: set[tuple[str, str]] = set()
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.set_size_request(500, 440)
@@ -274,5 +281,37 @@ class EmojiPicker(Gtk.Popover):
 
     def _choose(self, char: str) -> None:
         self.recents.add(char)
-        surface = from_pil(emoji.sticker(self.platform, char, PLACED))
-        self.emit("picked", surface, char, self.platform.id)
+        platform = self.platform
+        sharp = emoji.cached_sharp(platform, char)
+        if sharp is not None:
+            self.emit("picked", from_pil(_square(sharp)), char, platform.id)
+            return
+        self.emit("picked", from_pil(emoji.sticker(platform, char, PLACED)), char, platform.id)
+        key = (platform.id, char)
+        if key not in self._sharpening:
+            self._sharpening.add(key)
+            threading.Thread(target=self._sharpen, args=(platform, char),
+                             name="emoji-sharpen", daemon=True).start()
+
+    def _sharpen(self, platform: emoji.Platform, char: str) -> None:
+        try:
+            image = emoji.sharpen(platform, char)
+        except Exception:  # never let a worker thread die loudly over a nicety
+            image = None
+        GLib.idle_add(self._sharpened, platform.id, char, image)
+
+    def _sharpened(self, platform_id: str, char: str, image) -> bool:
+        self._sharpening.discard((platform_id, char))
+        if image is not None:
+            self.emit("sharpened", from_pil(_square(image)), char, platform_id)
+        return GLib.SOURCE_REMOVE
+
+
+def _square(image):
+    """A sharpened glyph centred on a square at its own resolution (no resample)."""
+    if image.width == image.height:
+        return image
+    side = max(image.size)
+    out = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    out.paste(image, ((side - image.width) // 2, (side - image.height) // 2))
+    return out

@@ -28,11 +28,17 @@ __all__ = [
     "name_of",
     "chars_in",
     "sticker",
+    "native",
+    "sharp_path",
+    "cached_sharp",
+    "sharpen",
     "Recents",
 ]
 
 FONT_DIR = Path.home() / ".local/share/magpie-fonts"
 DATA = Path(__file__).resolve().parent / "data" / "emoji.tsv"
+#: AI-upscaled glyphs, one PNG per platform and emoji; safe to delete.
+SHARP_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "magpie" / "emoji"
 
 
 @dataclass(frozen=True)
@@ -234,23 +240,73 @@ def supports(platform: Platform, char: str) -> bool:
     return supported
 
 
-def sticker(platform: Platform, char: str, size: int = 256) -> Image.Image:
-    """Render a centred, scaled RGBA sticker for the given platform and emoji."""
+def native(platform: Platform, char: str) -> Image.Image | None:
+    """The glyph exactly as the font stores it, cropped to its visible pixels."""
     if not platform.path.exists():
         raise FileNotFoundError(f"Font file not found: {platform.path}")
-
     font = _load_font(str(platform.path), platform.strike)
     canvas_dim = platform.strike * 2
     canvas = Image.new("RGBA", (canvas_dim, canvas_dim), (0, 0, 0, 0))
     offset = (platform.strike // 2, platform.strike // 2)
     ImageDraw.Draw(canvas).text(offset, char, font=font, embedded_color=True)
+    bbox = canvas.getchannel("A").getbbox()
+    return canvas.crop(bbox) if bbox else None
 
-    alpha = canvas.getchannel("A")
-    bbox = alpha.getbbox()
-    if not bbox:
+
+def sharp_path(platform: Platform, char: str, root: Path | None = None) -> Path:
+    name = "-".join(f"{ord(c):x}" for c in char) + ".png"
+    return (root or SHARP_DIR) / platform.id / name
+
+
+def cached_sharp(platform: Platform, char: str, root: Path | None = None) -> Image.Image | None:
+    """The AI-upscaled glyph if an earlier `sharpen` stored it, else None."""
+    path = sharp_path(platform, char, root)
+    try:
+        with Image.open(path) as im:
+            return im.convert("RGBA")
+    except (OSError, ValueError):
+        return None
+
+
+def sharpen(platform: Platform, char: str, root: Path | None = None) -> Image.Image | None:
+    """4x AI upscale of the native glyph, stored for next time. Blocking (~2 s on
+    a GPU, the model load is most of it); call it off the main thread. None when
+    the upscaler is missing or fails: the Lanczos sticker is still fine.
+    """
+    hit = cached_sharp(platform, char, root)
+    if hit is not None:
+        return hit
+    from . import upscale  # subprocess machinery only when it is used
+
+    glyph = native(platform, char)
+    if glyph is None or not upscale.available():
+        return None
+    try:
+        image = upscale.sharpen(glyph)
+    except upscale.UpscaleError:
+        return None
+    path = sharp_path(platform, char, root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        image.save(tmp, format="PNG")
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a read-only cache costs the next pick 2 s, nothing more
+    return image
+
+
+def sticker(platform: Platform, char: str, size: int = 256,
+            source: Image.Image | None = None) -> Image.Image:
+    """Render a centred, scaled RGBA sticker for the given platform and emoji.
+
+    `source` is the glyph to scale (e.g. a `sharpen` result); without it the
+    native bitmap is used.
+    """
+    crop = source if source is not None else native(platform, char)
+    if crop is None:
         return Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
-    crop = canvas.crop(bbox)
     cw, ch = crop.size
     if cw >= ch:
         nw = size
