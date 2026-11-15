@@ -48,8 +48,9 @@ GROUP_ICONS = {
 
 class EmojiPicker(Gtk.Popover):
     #: picked(surface, char, platform_id): place it now.
-    #: sharpened(surface, char, platform_id): an AI-upscaled picture of an emoji
-    #: picked earlier is ready; swap it in for the soft one.
+    #: sharpened(surface, char, platform_id): the background upscale of an emoji
+    #: picked earlier finished; swap the surface in for the soft one. surface is
+    #: None when it failed (the soft one stays).
     __gsignals__ = {"picked": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str)),
                     "sharpened": (GObject.SignalFlags.RUN_FIRST, None, (object, str, str))}
 
@@ -286,12 +287,17 @@ class EmojiPicker(Gtk.Popover):
         if sharp is not None:
             self.emit("picked", from_pil(_square(sharp)), char, platform.id)
             return
-        self.emit("picked", from_pil(emoji.sticker(platform, char, PLACED)), char, platform.id)
         key = (platform.id, char)
-        if key not in self._sharpening:
+        if key not in self._sharpening and emoji.upscale_available():
+            # Marked before "picked" goes out, so the editor already sees it pending.
             self._sharpening.add(key)
             threading.Thread(target=self._sharpen, args=(platform, char),
                              name="emoji-sharpen", daemon=True).start()
+        self.emit("picked", from_pil(emoji.sticker(platform, char, PLACED)), char, platform.id)
+
+    def is_sharpening(self, platform_id: str, char: str) -> bool:
+        """True while a sharper picture of this emoji is still being made."""
+        return (platform_id, char) in self._sharpening
 
     def _sharpen(self, platform: emoji.Platform, char: str) -> None:
         try:
@@ -302,8 +308,8 @@ class EmojiPicker(Gtk.Popover):
 
     def _sharpened(self, platform_id: str, char: str, image) -> bool:
         self._sharpening.discard((platform_id, char))
-        if image is not None:
-            self.emit("sharpened", from_pil(_square(image)), char, platform_id)
+        surface = from_pil(_square(image)) if image is not None else None
+        self.emit("sharpened", surface, char, platform_id)
         return GLib.SOURCE_REMOVE
 
 

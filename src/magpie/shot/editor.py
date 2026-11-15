@@ -365,7 +365,8 @@ class Editor(Gtk.Window):
         self.zoom_button.connect("clicked", lambda *_: self._zoom_fit())
         bar.append(self.zoom_button)
         bar.append(_button("Close", "Esc", "ghost", self.cancel))
-        bar.append(_button("Save", "Enter", "cta", self.save))
+        self.save_button = _button("Save", "Enter", "cta", self.save)
+        bar.append(self.save_button)
         return bar
 
     def _build_text_entry(self) -> None:
@@ -441,8 +442,8 @@ class Editor(Gtk.Window):
 
     def save(self) -> None:
         self._finish_text()
-        if self.renderer is None:
-            return
+        if self.renderer is None or self._sharpening():
+            return  # an emoji is still being upscaled; Save comes back when it lands
         renderer, items = self.renderer, copy.deepcopy(self.doc.items)
         self._close()
         self._on_save(renderer, items)
@@ -574,6 +575,10 @@ class Editor(Gtk.Window):
         self.undo_button.set_sensitive(self.doc.can_undo)
         self.redo_button.set_sensitive(self.doc.can_redo)
         self.delete_button.set_sensitive(self.selected is not None)
+        busy = self._sharpening()
+        self.save_button.set_sensitive(not busy)
+        self.save_button.get_child().get_first_child().set_label(
+            "Sharpening emoji…" if busy else "Save")
 
     def _changed(self) -> None:
         self._refresh_actions()
@@ -1055,15 +1060,20 @@ class Editor(Gtk.Window):
         self._tool_buttons[Tool.SELECT].set_active(True)
         self._select(item)
 
+    def _sharpening(self) -> bool:
+        """True while a sticker on the page waits for its AI upscale (save is held)."""
+        picker = getattr(self, "picker", None)
+        return picker is not None and any(
+            isinstance(item, Sticker) and picker.is_sharpening(item.platform, item.char)
+            for item in self.doc.items)
+
     def _sticker_sharpened(self, _picker, surface, char: str, platform: str) -> None:
         # Not a checkpoint: same emoji, same place, only crisper pixels.
-        hit = False
-        for item in self.doc.every_item():
-            if isinstance(item, Sticker) and item.char == char and item.platform == platform:
-                item.surface = surface
-                hit = True
-        if hit:
-            self.canvas.queue_draw()
+        if surface is not None:
+            for item in self.doc.every_item():
+                if isinstance(item, Sticker) and item.char == char and item.platform == platform:
+                    item.surface = surface
+        self._changed()  # redraw, and give Save back
 
     # -- editing commands ---------------------------------------------------
 

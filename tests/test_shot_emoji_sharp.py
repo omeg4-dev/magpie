@@ -13,7 +13,24 @@ from magpie.shot.model import Doc, Sticker
 
 GOOGLE = next(p for p in emoji.PLATFORMS if p.id == "google")
 needs_font = pytest.mark.skipif(not GOOGLE.path.exists(), reason="Noto Color Emoji missing")
-needs_gpu = pytest.mark.skipif(not upscale.available(), reason="realesrgan-ncnn-vulkan missing")
+
+
+def _gpu_runs() -> bool:
+    """The raw binary upscales a blank tile (fails when e.g. a game holds the VRAM)."""
+    import subprocess
+    import tempfile
+
+    if not upscale.available():
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        Image.new("RGB", (8, 8)).save(f"{tmp}/a.png")
+        run = subprocess.run([upscale.binary(), "-i", f"{tmp}/a.png", "-o", f"{tmp}/b.png",
+                              "-n", upscale.ANIME_MODEL, "-s", "4", "-g", "0"],
+                             capture_output=True, timeout=60)
+        return run.returncode == 0
+
+
+needs_gpu = pytest.mark.skipif(not _gpu_runs(), reason="realesrgan-ncnn-vulkan missing or GPU busy")
 
 
 def _ring() -> Image.Image:
@@ -134,7 +151,7 @@ def test_editor_swaps_sharp_surface_into_matching_stickers():
     doc.add(other)
     doc.checkpoint()  # an undo copy that must also get the sharp pixels
     drawn = []
-    fake = SimpleNamespace(doc=doc, canvas=SimpleNamespace(queue_draw=lambda: drawn.append(1)))
+    fake = SimpleNamespace(doc=doc, _changed=lambda: drawn.append(1))
     Editor._sticker_sharpened(fake, None, "sharp", "😀", "google")
     google = [i for i in doc.every_item() if isinstance(i, Sticker) and i.platform == "google"]
     assert len(google) >= 2 and all(i.surface == "sharp" for i in google)
@@ -149,6 +166,7 @@ def test_picker_places_soft_then_emits_sharpened(tmp_path, monkeypatch):
     from magpie.shot import emojipicker
 
     monkeypatch.setattr(emoji, "SHARP_DIR", tmp_path / "cache")
+    monkeypatch.setattr(emoji, "upscale_available", lambda: True)
     monkeypatch.setattr(emojipicker, "STATE", tmp_path / "state")
     monkeypatch.setattr(emoji, "sharpen",
                         lambda p, c, root=None: Image.new("RGBA", (400, 384), (9, 9, 9, 255)))
@@ -165,3 +183,46 @@ def test_picker_places_soft_then_emits_sharpened(tmp_path, monkeypatch):
         time.sleep(0.01)
     assert events == [("picked", emojipicker.PLACED, "😀", "google"),
                       ("sharpened", 400, "😀", "google")]
+
+
+def test_failed_upscale_still_releases_and_keeps_soft_surface():
+    from magpie.shot.editor import Editor
+
+    doc = Doc(100, 100)
+    item = Sticker(char="😀", platform="google", surface="soft")
+    doc.add(item)
+    drawn = []
+    fake = SimpleNamespace(doc=doc, _changed=lambda: drawn.append(1))
+    Editor._sticker_sharpened(fake, None, None, "😀", "google")
+    assert item.surface == "soft" and drawn
+
+
+def _editor_stub(pending: set, saved: list):
+    from magpie.shot.editor import Editor
+
+    doc = Doc(100, 100)
+    doc.add(Sticker(char="😀", platform="google", surface="soft"))
+    stub = SimpleNamespace(
+        doc=doc, renderer=object(), picker=SimpleNamespace(
+            is_sharpening=lambda pid, ch: (pid, ch) in pending),
+        _finish_text=lambda: None, _close=lambda: None,
+        _on_save=lambda r, items: saved.append(items))
+    stub._sharpening = lambda: Editor._sharpening(stub)
+    return Editor, stub
+
+
+def test_save_is_held_while_a_sticker_is_sharpening():
+    pending, saved = {("google", "😀")}, []
+    Editor, stub = _editor_stub(pending, saved)
+    Editor.save(stub)
+    assert saved == []  # Enter did nothing
+    pending.clear()
+    Editor.save(stub)
+    assert len(saved) == 1
+
+
+def test_deleted_sticker_does_not_hold_save():
+    pending, saved = {("google", "🔥")}, []  # sharpening something not on the page
+    Editor, stub = _editor_stub(pending, saved)
+    Editor.save(stub)
+    assert len(saved) == 1

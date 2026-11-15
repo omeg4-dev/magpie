@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,7 @@ __all__ = [
     "sharp_path",
     "cached_sharp",
     "sharpen",
+    "upscale_available",
     "Recents",
 ]
 
@@ -268,6 +270,13 @@ def cached_sharp(platform: Platform, char: str, root: Path | None = None) -> Ima
         return None
 
 
+def upscale_available() -> bool:
+    """Whether `sharpen` can do anything (the AI upscaler is installed)."""
+    from . import upscale
+
+    return upscale.available()
+
+
 def sharpen(platform: Platform, char: str, root: Path | None = None) -> Image.Image | None:
     """4x AI upscale of the native glyph, stored for next time. Blocking (~2 s on
     a GPU, the model load is most of it); call it off the main thread. None when
@@ -281,10 +290,16 @@ def sharpen(platform: Platform, char: str, root: Path | None = None) -> Image.Im
     glyph = native(platform, char)
     if glyph is None or not upscale.available():
         return None
-    try:
-        image = upscale.sharpen(glyph)
-    except upscale.UpscaleError:
-        return None
+    for attempt in range(2):
+        try:
+            image = upscale.sharpen(glyph)
+            break
+        except upscale.UpscaleError:
+            # Usually a GPU short of memory (a game running); it fails at once
+            # and often works a moment later.
+            if attempt:
+                return None
+            time.sleep(0.5)
     path = sharp_path(platform, char, root)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
