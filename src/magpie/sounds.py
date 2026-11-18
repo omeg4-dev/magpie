@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 __all__ = ["play", "file", "find_player", "PLAYERS", "SOUNDS"]
@@ -35,22 +36,15 @@ def find_player() -> str | None:
     return next((p for p in PLAYERS if shutil.which(p)), None)
 
 
-#: The players still running. Nothing waits for them, so something has to
-#: notice when they are done — an unwaited child stays in the process table as
-#: a zombie, and this program makes a noise every time you open a window.
-_children: list[subprocess.Popen] = []
-
-
-def _reap() -> None:
-    for child in list(_children):
-        if child.poll() is not None:
-            _children.remove(child)
-
-
-def _spawn(command: list[str]) -> None:
-    _reap()
-    _children.append(subprocess.Popen(
-        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+def _spawn(command: list[str], started=None) -> None:
+    # Nothing else waits for a player, and an unwaited child stays in the
+    # process table as a zombie — this program makes a noise every time you
+    # open a window. A daemon thread per player waits for it the moment it ends.
+    child = subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if started is not None:
+        started(child.pid)
+    threading.Thread(target=child.wait, daemon=True).start()
 
 
 def play(name: str, player: str | None = None, run=_spawn) -> None:

@@ -5,6 +5,7 @@ run, because a test that makes a noise is a test nobody runs twice.
 """
 
 import wave
+from pathlib import Path
 
 import pytest
 
@@ -77,16 +78,14 @@ def test_it_finds_a_player_that_is_actually_installed():
 
 def test_players_are_reaped_rather_than_left_as_zombies():
     # Spawned and never waited for, a player stays in the process table as a
-    # defunct child — one per copy, for as long as the viewer is running.
-    sounds._children.clear()
-    sounds._spawn(["true"])
-    assert len(sounds._children) == 1
-    sounds._children[0].wait()
-    sounds._spawn(["true"])
-    assert len(sounds._children) == 1, "the finished one should have been let go"
-    sounds._children[0].wait()
-    sounds._reap()
-    assert sounds._children == []
+    # defunct child until the next sound — the last one of the day never goes.
+    import time
+    pids = []
+    sounds._spawn(["true"], started=pids.append)
+    deadline = time.monotonic() + 2
+    while Path(f"/proc/{pids[0]}").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not Path(f"/proc/{pids[0]}").exists(), "the finished player is still a zombie"
 
 
 def test_the_screenshot_sound_is_short_and_quiet():
