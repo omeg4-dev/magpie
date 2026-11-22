@@ -252,7 +252,13 @@ def native(platform: Platform, char: str) -> Image.Image | None:
     offset = (platform.strike // 2, platform.strike // 2)
     ImageDraw.Draw(canvas).text(offset, char, font=font, embedded_color=True)
     bbox = canvas.getchannel("A").getbbox()
-    return canvas.crop(bbox) if bbox else None
+    if not bbox:
+        return None
+    # Drawn over transparent black, the half-transparent edge keeps colour
+    # multiplied by its alpha (dark); read it back as straight colour, or the
+    # upscaler sharpens that darkness into an outline.
+    glyph = canvas.crop(bbox)
+    return Image.frombytes("RGBa", glyph.size, glyph.tobytes()).convert("RGBA")
 
 
 def sharp_path(platform: Platform, char: str, root: Path | None = None) -> Path:

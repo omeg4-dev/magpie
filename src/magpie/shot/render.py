@@ -49,7 +49,12 @@ def from_pil(image: Image.Image) -> cairo.ImageSurface:
     w, h = image.size
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     stride = surface.get_stride()
-    rows = image.tobytes("raw", "BGRA")
+    if image.getextrema()[3][0] < 255:
+        # cairo is premultiplied: straight colour under low alpha (the bled
+        # edges of a sharpened emoji) would otherwise paint as a coloured haze.
+        rows = image.convert("RGBa").tobytes("raw", "BGRa")
+    else:
+        rows = image.tobytes("raw", "BGRA")
     surface.flush()
     buf = surface.get_data()
     if stride == w * 4:

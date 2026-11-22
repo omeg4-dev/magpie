@@ -33,6 +33,27 @@ def test_pil_cairo_round_trip():
     assert list(back.getdata()) == list(img.getdata())
 
 
+def test_transparent_picture_is_premultiplied():
+    """Colour under alpha 0 (bled emoji edges) must not show: cairo is premultiplied."""
+    img = Image.new("RGBA", (2, 1))
+    img.putpixel((0, 0), (200, 100, 50, 0))
+    img.putpixel((1, 0), (200, 100, 50, 128))
+    surface = from_pil(img)
+    data = bytes(surface.get_data())
+    assert list(data[0:4]) == [0, 0, 0, 0]
+    b, g, r, a = data[4:8]
+    assert a == 128 and abs(r - 100) <= 1 and abs(g - 50) <= 1 and abs(b - 25) <= 1
+
+    grey = cairo.ImageSurface(cairo.FORMAT_ARGB32, 2, 1)
+    ctx = cairo.Context(grey)
+    ctx.set_source_rgb(0.5, 0.5, 0.5)
+    ctx.paint()
+    before = to_pil(grey).getpixel((0, 0))
+    ctx.set_source_surface(surface, 0, 0)
+    ctx.paint()
+    assert to_pil(grey).getpixel((0, 0)) == before
+
+
 def test_export_with_nothing_is_the_original(base):
     out = decode(Renderer(base).export_png([]))
     assert out.size == (120, 80)

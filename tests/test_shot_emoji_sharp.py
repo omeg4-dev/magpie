@@ -226,3 +226,20 @@ def test_deleted_sticker_does_not_hold_save():
     Editor, stub = _editor_stub(pending, saved)
     Editor.save(stub)
     assert len(saved) == 1
+
+
+def _edge_vs_inside_luma(image: Image.Image) -> tuple[float, float]:
+    lum = lambda p: 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]  # noqa: E731
+    px = list(image.convert("RGBA").get_flattened_data())
+    edge = sorted(lum(p) for p in px if 64 <= p[3] < 192)
+    inside = sorted(lum(p) for p in px if p[3] == 255)
+    return edge[len(edge) // 2], inside[len(inside) // 2]
+
+
+@needs_font
+def test_native_edges_are_not_darkened():
+    """Pillow draws the bitmap over transparent black, which leaves premultiplied
+    (dark) colour in the half-transparent edge; the upscaler turns that into a
+    dark outline. native() must hand out straight colour."""
+    edge, inside = _edge_vs_inside_luma(emoji.native(GOOGLE, "😀"))
+    assert edge > inside * 0.75, (edge, inside)
