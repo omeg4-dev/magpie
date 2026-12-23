@@ -4,13 +4,14 @@ Item {
     id: root
     property string place: ""
     property int at: -1
-    readonly property var row: { ui.rev; return at >= 0 ? ui.row(at) : ({}) }
+    property int rev: -1
+    readonly property var row: { root.rev; return at >= 0 ? ui.row(at) : ({}) }
     readonly property bool chosen: at === ui.at
     Rectangle { anchors.fill: parent; radius: Theme.boxRadius; color: Theme.c.hover; visible: hover.hovered && !root.chosen }
     Item {
         x: 8; width: 60; height: parent.height
         Icon { visible: root.row.kind !== "image"; anchors.centerIn: parent; name: root.row.icon || ""; tint: root.chosen ? Theme.c.accent : Theme.c.soft }
-        Pic { visible: root.row.kind === "image"; y: 8; width: 60; height: 44; radius: 6; place: root.place; at: root.row.kind === "image" ? root.at : -1 }
+        Pic { rev: root.rev; visible: root.row.kind === "image"; y: 8; width: 60; height: 44; radius: 6; place: root.place; at: root.row.kind === "image" ? root.at : -1 }
     }
     Column {
         x: 80; width: root.width - x - (root.row.starred ? 134 : 112); anchors.verticalCenter: parent.verticalCenter; spacing: 2

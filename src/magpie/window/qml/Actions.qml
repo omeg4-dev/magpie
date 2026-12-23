@@ -23,6 +23,6 @@ Row {
     IconButton { height: 40; visible: !!root.e.target; icon: "open"; hint: root.e.kind === "link" ? "Open in the browser" : "Open the file"; key: "Ctrl+O"; onPressed: ui.do("open") }
     IconButton { height: 40; visible: root.e.hasFile === true; icon: "folder"; hint: "Show in its folder"; onPressed: ui.do("folder") }
     IconButton { height: 40; visible: root.e.hasFile === true; icon: "path"; hint: "Copy the path"; key: "Ctrl+Shift+C"; onPressed: ui.do("path") }
-    IconButton { height: 40; visible: root.e.image === true; icon: "pop"; hint: "Keep it on top in its own window"; onPressed: ui.do("pop") }
+    IconButton { height: 40; visible: root.e.image === true; icon: "pop"; hint: "Open in its own window"; onPressed: ui.do("pop") }
     IconButton { height: 40; icon: "trash"; lit: Theme.c.danger; hint: "Delete"; key: "Del"; onPressed: ui.remove() }
 }

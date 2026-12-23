@@ -39,6 +39,7 @@ class Provider(QtQuick.QQuickImageProvider):
         self.kept: OrderedDict[str, QtGui.QImage] = OrderedDict()
         self.lock = threading.Lock()
         self.weight = 0
+        self.pinned: dict[str, QtGui.QImage] = {}   # those in windows of their own
 
     def requestImage(self, name, _size, _wanted):
         what, _, rest = name.partition("/")
@@ -47,7 +48,7 @@ class Provider(QtQuick.QQuickImageProvider):
         if what == "shadow":
             return shadow(*map(int, rest.split("/")))
         with self.lock:
-            return self.kept.get(rest) or QtGui.QImage()
+            return self.pinned.get(rest) or self.kept.get(rest) or QtGui.QImage()
 
     def has(self, key: str) -> bool:
         with self.lock:
@@ -63,10 +64,10 @@ class Provider(QtQuick.QQuickImageProvider):
             while self.weight > MEMORY and len(self.kept) > 1:
                 self.weight -= self.kept.popitem(last=False)[1].sizeInBytes()
 
-    def forget(self) -> None:
+    def trim(self, limit: int) -> None:
         with self.lock:
-            self.kept.clear()
-            self.weight = 0
+            while self.weight > limit and self.kept:
+                self.weight -= self.kept.popitem(last=False)[1].sizeInBytes()
 
 
 def icon(name: str, colour: str, side: str) -> QtGui.QImage:
@@ -222,6 +223,13 @@ class Pictures(QtCore.QObject):
         else:
             self.provider.keep(key, image)
         self.ready.emit(key, self.url(key))
+
+    @staticmethod
+    def whole(item, path: Path) -> QtGui.QImage | None:
+        try:
+            return _qimage(_open(path, item.mime, (1600, 1000)))
+        except Exception:  # noqa: BLE001
+            return None
 
     def tidy(self, limit: int = DISK) -> int:
         """Remove the copies not used for the longest time, until the rest fits. Returns the bytes that stay."""

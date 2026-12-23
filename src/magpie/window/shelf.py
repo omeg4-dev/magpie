@@ -67,6 +67,7 @@ class Shelf:
         self._seen = -1
         self._texts: dict[int, str] = {}
         self._before: list[int] = []
+        self._whole: dict[str, tuple[int, list[Item]]] = {}  # every tab as it was last read, as long as nobody writes
         self.refresh(force=True)
 
     # -- the list ------------------------------------------------------------------------------------
@@ -77,6 +78,7 @@ class Shelf:
         if not force and version == self._seen:
             return Change("same")
         self._seen = version
+        self._whole.clear()                                 # the version does not count what this process writes itself
         was = self.selected
         change = self._take(self._read())
         if was is not None and (self.selected is None or self.selected.id != was.id):
@@ -87,8 +89,11 @@ class Shelf:
         return change
 
     def _read(self) -> list[Item]:
-        rows = self.store.index(query=self.query, **FILTERS[self.mode])
-        items = list(map(Item._make, rows))
+        version, items = self._whole.get(self.mode, (-1, []))
+        if self.query or version != self._seen:
+            items = list(map(Item._make, self.store.index(query=self.query, **FILTERS[self.mode])))
+            if not self.query:
+                self._whole[self.mode] = (self._seen, items)
         return items if self.only is None else [i for i in items if month_of(i.last_seen_ms) == self.only]
 
     def _take(self, new: list[Item]) -> Change:
@@ -175,6 +180,7 @@ class Shelf:
         if entry is None:
             return Change("same")
         self.store.delete(entry.id)
+        self._whole.clear()
         self.undoable = (entry.id, at)
         change = self._take(self._read())
         self.at = min(at, len(self.items) - 1)
@@ -186,6 +192,7 @@ class Shelf:
         entry, _ = self.undoable
         self.undoable = None
         self.store.restore(entry)
+        self._whole.clear()
         change = self._take(self._read())
         at = self.where(entry)
         self.at = at if at >= 0 else min(max(self.at, 0), len(self.items) - 1)

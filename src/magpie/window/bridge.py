@@ -29,9 +29,10 @@ class Hands:
 
     def copy(self, item) -> None: ...
     def copy_path(self, item) -> None: ...
-    def open(self, target: str) -> None: ...
+    def go_to(self, target: str) -> None: ...
     def pop_out(self, item) -> None: ...
     def drag(self, item, key: str) -> None: ...
+    def drag_left(self) -> None: ...
     def leave(self) -> None: ...
 
 
@@ -62,7 +63,7 @@ class Bridge(QtCore.QObject):
         self.sizes, self.pictures = sizes or Sizes(), pictures or Pictures()
         self.pictures.ready.connect(self.ready)
         self._coloured.connect(self._take_colours, QtCore.Qt.ConnectionType.QueuedConnection)
-        self._measured.connect(self.relay, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._measured.connect(self._sized, QtCore.Qt.ConnectionType.QueuedConnection)
         self._theme = roles(DEFAULTS)
         self._sans, self._weight = fonts()
         self._dpr, self._rev, self._toast = 1.0, 0, ""
@@ -73,6 +74,10 @@ class Bridge(QtCore.QObject):
         self._rows: OrderedDict = OrderedDict()
         self._measuring = False
         self.lay: wall.Layout | None = None
+        self._lays: dict[str, tuple] = {}            # each tab's last layout, with what it was made from
+        self._layout_key, self._data, self._look = 0, 0, 0
+        self._stamps: dict[tuple, int] = {}
+        self._layouts = self._counter = 0
         self.relay()
         self._choose()
 
@@ -91,6 +96,7 @@ class Bridge(QtCore.QObject):
     kind = Property(str, lambda self: frame.LAYERS[self.shelf.mode], notify=modeChanged)
     query = Property(str, lambda self: self.shelf.query, notify=queryChanged)
     layout = _value("layout", str, layoutChanged)
+    layoutKey = _value("layout_key", int, layoutChanged)      # the same number, the same layout: a tab that has it is done
     total = Property(int, lambda self: len(self.shelf.items), notify=layoutChanged)
     only = Property(str, lambda self: words.month_name(self.shelf.only) if self.shelf.only else "", notify=layoutChanged)
     at = Property(int, lambda self: self.shelf.at, notify=atChanged)
@@ -108,6 +114,12 @@ class Bridge(QtCore.QObject):
     def relay(self, change: Change | None = None) -> None:
         """Work out where everything lies. `change` says how the last list became this one, so that it can be shown."""
         kind, d = frame.LAYERS[self.shelf.mode], self._device
+        made = (self.shelf.items, self._dpr, self._small, self._large)
+        had = self._lays.get(self.shelf.mode)
+        if change is None and had and had[0][0] is made[0] and had[0][1:] == made[1:]:
+            _, self.lay, self._layout, self._layout_key = had
+            self.layoutChanged.emit()
+            return
         months = self.shelf.months()
         width = d(frame.inner(kind, self._large if kind != "list" else self._small))
         if kind == "list":
@@ -123,6 +135,8 @@ class Bridge(QtCore.QObject):
             "kind": kind, "height": lay.height, "boxes": [v for box in lay.boxes for v in box], "how": change.how, "cut": change.cut, "by": change.by,
             "heads": [{"y": h.y, "first": h.first, "name": words.month_name(h.key), "year": h.key[0], "month": h.key[1], "count": words.count(h.count)}
                       for h in lay.heads]}, separators=(",", ":"))
+        self._layout_key = self._layouts = self._layouts + 1
+        self._lays[self.shelf.mode] = (made, lay, self._layout, self._layout_key)
         self.layoutChanged.emit()
         self._measure()
 
@@ -140,8 +154,19 @@ class Bridge(QtCore.QObject):
         elif not missing:
             self._measuring = False
 
-    def _changed(self, change: Change) -> None:
+    @Slot()
+    def _sized(self) -> None:
+        self._measuring = False
         self._rows.clear()
+        self._lays.clear()
+        self._data += 1
+        self.relay(Change("moved", 0, 0))            # the place in the list stays
+        self._bump()
+        self._choose()
+
+    def _changed(self, change: Change) -> None:
+        if change.how != "same":
+            self._data += 1
         if change.how == "marks":
             self._bump()
         elif change.how != "same":
@@ -151,7 +176,14 @@ class Bridge(QtCore.QObject):
         self._choose()
 
     def _bump(self) -> None:
-        self._rev += 1
+        """A number for what the cells show. The same content has the same number, however often it comes back."""
+        key = (self.shelf.mode, self.shelf.query, self.shelf.only, self._data, self._look)
+        if key not in self._stamps:
+            if len(self._stamps) > 400:
+                self._stamps.clear()
+            self._counter = self._counter + 1
+            self._stamps[key] = self._counter
+        self._rev = self._stamps[key]
         self.revChanged.emit()
 
     @Slot(int, result=int)
@@ -319,11 +351,11 @@ class Bridge(QtCore.QObject):
     @Slot(str)
     def setQuery(self, query: str) -> None:
         if query != self.shelf.query:
+            self._rows.clear()
             self.shelf.set_query(query)
             self._new_list(self.queryChanged)
 
     def _new_list(self, signal=None) -> None:
-        self._rows.clear()
         self.setBig(False)
         if signal is not None:
             signal.emit()
@@ -394,9 +426,9 @@ class Bridge(QtCore.QObject):
         elif action == "path" and item.path:
             self.hands.copy_path(item)
         elif action == "open" and self._chosen.get("target"):
-            self.hands.open(self._chosen["target"])
+            self.hands.go_to(self._chosen["target"])
         elif action == "folder" and item.path:
-            self.hands.open(str(Path(item.path).parent))
+            self.hands.go_to(str(Path(item.path).parent))
         elif action == "pop" and item.kind == "image":
             self.hands.pop_out(item)
 
@@ -404,6 +436,10 @@ class Bridge(QtCore.QObject):
     def drag(self, at: int, key: str) -> None:
         if 0 <= at < len(self.shelf.items):
             self.hands.drag(self.shelf.items[at], key)
+
+    @Slot()
+    def dragLeft(self) -> None:
+        self.hands.drag_left()
 
     # -- from the process ----------------------------------------------------------------------------------
 
@@ -414,6 +450,7 @@ class Bridge(QtCore.QObject):
         new = roles(palette)
         if new != self._theme:
             self._theme = new
+            self._look += 1
             self._rows.clear()
             self.themeChanged.emit()
             self._bump()

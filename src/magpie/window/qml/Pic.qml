@@ -5,6 +5,7 @@ Item {
     id: root
     property string place: ""
     property int at: -1
+    property int rev: ui.rev
     property int radius: Theme.tileRadius
     property bool whole: false
     property bool ground: true
@@ -27,10 +28,10 @@ Item {
     onPhChanged: ask()
     onFrozenChanged: ask()
     onPlaceChanged: ask()
+    onRevChanged: ask()
     Connections {
         target: ui
         function onReady(key, url) { if (key === root.key) { root.broken = url === ""; image.source = url; if (url) root.arrived() } }
-        function onRevChanged() { root.ask() }
     }
     Rectangle { anchors.fill: parent; visible: root.ground; radius: root.radius; color: Theme.c.tile }
     Image { id: image; anchors.fill: parent; cache: false; smooth: root.frozen }

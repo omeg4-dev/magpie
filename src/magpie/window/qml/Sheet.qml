@@ -20,6 +20,10 @@ Item {
     readonly property bool gliding: glide.running
     property var old: null
     property int cut: 0
+    property int rev: -1
+    property int key: -1                                        // which layout this is; see Bridge.layoutKey
+    Connections { target: ui; function onRevChanged() { if (ui.kind === root.kind) root.rev = ui.rev } }
+    Component.onCompleted: if (ui.kind === kind) rev = ui.rev
     property int by: 0
     property real morph: 1
     property bool still: true                                   // no gliding selection while the list itself changes
@@ -96,7 +100,7 @@ Item {
                 visible: there
                 opacity: fresh ? root.morph : 1
                 sourceComponent: root.cell
-                onLoaded: { item.place = Qt.binding(() => root.kind + slot.index); item.at = Qt.binding(() => slot.there ? slot.at : -1) }
+                onLoaded: { item.place = Qt.binding(() => root.kind + slot.index); item.rev = Qt.binding(() => root.rev); item.at = Qt.binding(() => slot.there ? slot.at : -1) }
             }
         }
         Rectangle {

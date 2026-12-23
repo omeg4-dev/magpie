@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from html import escape
 
-__all__ = ["runs", "html", "LIMIT"]
+__all__ = ["runs", "html", "learn", "LIMIT"]
 
 #: More than this is not coloured. Nobody reads the end of a pasted log for its syntax.
 LIMIT = 12_000
@@ -31,6 +31,12 @@ def _lexer(language: str):
         return get_lexer_by_name(language, stripnl=False, ensurenl=False)
     except ClassNotFound:
         return None
+
+
+def learn() -> None:
+    """The first use of a language costs 20 ms. Pay for the usual ones on a worker, before anybody waits."""
+    for language in ("python", "bash", "json", "javascript", "html", "css", "sql", "diff", "yaml", "toml", "ini", "xml", "c", "java", "rust", "go", "lua", "typescript"):
+        _lexer(language)
 
 
 @lru_cache(maxsize=256)

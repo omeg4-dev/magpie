@@ -10,7 +10,7 @@ Item {
         id: stage
         visible: root.there
         x: 0; y: 0; width: parent.width; height: Math.round((parent.height - foot.height - 48) / 4) * 4
-        Words { anchors.fill: parent; visible: !root.e.image }
+        Words { objectName: "words"; anchors.fill: parent; visible: !root.e.image }
         Item {
             id: room
             anchors { fill: parent; margins: 24 }

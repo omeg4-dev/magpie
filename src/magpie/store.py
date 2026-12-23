@@ -609,4 +609,4 @@ def _fts_query(query: str) -> str:
     as one phrase makes it literal; the trailing star keeps the list narrowing
     as you type rather than only on whole words.
     """
-    return '"' + query.replace('"', '""') + '"*'
+    return search.fts(query)

@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from magpie.cli import alive, cmd_doctor
 
 
@@ -19,21 +21,48 @@ def _runner(ping_ok: bool, restart_ok: bool = True):
     return run, calls
 
 
-def test_alive_daemon_is_left_alone():
+@pytest.fixture(autouse=True)
+def _no_choice_from_outside(monkeypatch):
+    monkeypatch.delenv("MAGPIE_WINDOW", raising=False)
+    monkeypatch.delenv("MAGPIE_CONFIG", raising=False)
+
+
+NEW, OLD = SimpleNamespace(window="qml"), SimpleNamespace(window="gtk")
+
+
+def test_living_processes_are_left_alone():
     run, calls = _runner(ping_ok=True)
-    assert cmd_doctor(None, [], run=run) == 0
+    assert cmd_doctor(NEW, [], run=run) == 0
+    assert calls == ["gdbus", "gdbus"]
+
+
+def test_the_old_window_is_one_process_only():
+    run, calls = _runner(ping_ok=True)
+    assert cmd_doctor(OLD, [], run=run) == 0
     assert calls == ["gdbus"]
 
 
-def test_dead_daemon_is_restarted_and_the_user_told():
+def test_dead_processes_are_restarted_and_the_user_told():
     run, calls = _runner(ping_ok=False)
-    assert cmd_doctor(None, [], run=run) == 0
-    assert calls == ["gdbus", "systemctl", "notify-send"]
+    assert cmd_doctor(NEW, [], run=run) == 0
+    assert calls == ["gdbus", "systemctl", "notify-send"] * 2
+
+
+def test_only_the_dead_one_is_restarted():
+    restarted = []
+
+    def run(cmd, **_kw):
+        if cmd[0] == "systemctl":
+            restarted.append(cmd[-1])
+        return SimpleNamespace(returncode=1 if "dev.omega.MagpieWindow" in cmd else 0)
+
+    assert cmd_doctor(NEW, [], run=run) == 0
+    assert restarted == ["magpie-window.service"]
 
 
 def test_failed_restart_is_a_failure():
     run, _ = _runner(ping_ok=False, restart_ok=False)
-    assert cmd_doctor(None, [], run=run) == 1
+    assert cmd_doctor(NEW, [], run=run) == 1
 
 
 def test_missing_gdbus_counts_as_dead():

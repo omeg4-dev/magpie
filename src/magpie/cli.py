@@ -68,6 +68,13 @@ def cmd_view(config: Config, argv: list[str]) -> int:
     return run(["magpie"] + argv)
 
 
+def cmd_window(config: Config, argv: list[str]) -> int:
+    """The process behind the window. Its service starts it; `magpie view` is what you want."""
+    from .window.app import main as window
+
+    return window(argv)
+
+
 def alive(run=None) -> bool:
     """Whether something answers on the session bus as the resident magpie."""
     import subprocess
@@ -84,22 +91,30 @@ def alive(run=None) -> bool:
 
 
 def cmd_doctor(config: Config, argv: list[str], run=None) -> int:
-    """The instant Super+V depends on a process that is already running.
+    """The instant Super+V depends on processes that are already running: the window, and the screenshot tool.
 
-    If it is not, say so once and start it: the next press is then fast again
+    If one is not, say so once and start it: the next press is then fast again
     instead of being the slow cold start nobody asked for.
     """
     import subprocess
 
+    from .window import client
+
     run = run or subprocess.run
-    if alive(run):
-        return 0
-    restarted = run(["systemctl", "--user", "restart", "magpie-view.service"],
-                    capture_output=True).returncode == 0
-    run(["notify-send", "-a", "Magpie", "-u", "low", "Magpie was not running",
-         "Restarted it." if restarted else "Could not restart it: systemctl --user status magpie-view"],
-        capture_output=True)
-    return 0 if restarted else 1
+    checks = [("Magpie", "magpie-view", alive)]
+    if client.setting(config) == "qml":
+        checks.append(("Magpie's window", "magpie-window", client.answers))
+    well = True
+    for name, unit, answers in checks:
+        if answers(run):
+            continue
+        restarted = run(["systemctl", "--user", "restart", f"{unit}.service"],
+                        capture_output=True).returncode == 0
+        run(["notify-send", "-a", "Magpie", "-u", "low", f"{name} was not running",
+             "Restarted it." if restarted else f"Could not restart it: systemctl --user status {unit}"],
+            capture_output=True)
+        well = well and restarted
+    return 0 if well else 1
 
 
 def cmd_shot(config: Config, argv: list[str]) -> int:
@@ -271,6 +286,7 @@ def _line(entry) -> None:
 
 COMMANDS = {
     "view": cmd_view,
+    "window": cmd_window,
     "shot": cmd_shot,
     "doctor": cmd_doctor,
     "store": cmd_store,

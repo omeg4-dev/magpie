@@ -4,10 +4,11 @@ Item {
     id: root
     property string place: ""
     property int at: -1
-    readonly property var row: { ui.rev; return at >= 0 ? ui.row(at) : ({}) }
+    property int rev: -1
+    readonly property var row: { root.rev; return at >= 0 ? ui.row(at) : ({}) }
     readonly property bool image: row.kind === "image"
     Rectangle { anchors.fill: parent; radius: Theme.boxRadius; color: hover.hovered ? Theme.c.raised : Theme.c.tile }
-    Pic { visible: root.image; x: 8; y: 8; width: root.width - 16; height: 160; radius: 6; ground: false; place: root.place; at: root.image ? root.at : -1 }
+    Pic { rev: root.rev; visible: root.image; x: 8; y: 8; width: root.width - 16; height: 160; radius: 6; ground: false; place: root.place; at: root.image ? root.at : -1 }
     Item {
         visible: !root.image
         x: 16; y: 14; width: root.width - 32; height: 152; clip: true

@@ -30,8 +30,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from ..config import load  # noqa: E402
 from ..store import Store  # noqa: E402
+from ..window import client  # noqa: E402
 from . import style  # noqa: E402
-from .window import Window  # noqa: E402
 
 __all__ = ["run"]
 
@@ -61,7 +61,7 @@ class MagpieApp(Gtk.Application):
             flags=(Gio.ApplicationFlags.HANDLES_COMMAND_LINE
                    | (Gio.ApplicationFlags.NON_UNIQUE if sandboxed
                       else Gio.ApplicationFlags.DEFAULT_FLAGS)))
-        self._window: Window | None = None
+        self._window = None
         self._held = False
         self._warming = False
         self.connect("command-line", self._on_command_line)
@@ -129,8 +129,28 @@ class MagpieApp(Gtk.Application):
         self._present(hidden="--hidden" in argv, mode=_mode_from(argv))
         return 0
 
+    def _forward(self, mode: str) -> None:
+        """The window is another process now. This one only passes the message on, without waiting for the answer."""
+        import threading
+
+        def work() -> None:
+            if not client.open_window(mode):
+                GLib.idle_add(self._present_old, False, mode)     # better the old window than none
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _present(self, hidden: bool, mode: str | None = None) -> None:
+        if client.setting() != "qml" or os.environ.get("MAGPIE_CONFIG") and not os.environ.get("MAGPIE_BUS"):
+            self._present_old(hidden, mode)
+        elif hidden:
+            self.hold()          # the screenshot tool lives here
+        else:
+            self._forward(mode or "clipboard")
+
+    def _present_old(self, hidden: bool, mode: str | None = None) -> None:
         if self._window is None:
+            from .window import Window
+
             self._window = Window(self, self.store)
             _as_layer(self._window)
             self._window.connect("close-request", self._on_close)

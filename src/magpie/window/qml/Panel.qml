@@ -56,7 +56,7 @@ Item {
                 Sheet { id: cards; kind: "cards"; visible: ui.kind === kind; x: root.f.pad - bleed; width: parent.width - x; height: parent.height; pool: 32; cell: CardCell {} }
                 Sheet { id: wallSheet; kind: "wall"; visible: ui.kind === kind; x: root.f.pad - bleed; width: parent.width - x; height: parent.height; pool: 90; radius: Theme.tileRadius
                         cell: WallCell {} onOpened: root.enlarge() }
-                Slider { id: slider; sheet: root.sheet; anchors { right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: 4; bottomMargin: 16 } width: ui.kind === "list" ? root.f.slim : root.f.slide }
+                Slider { id: slider; objectName: "slider"; sheet: root.sheet; anchors { right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: 4; bottomMargin: 16 } width: ui.kind === "list" ? root.f.slim : root.f.slide }
                 Empty { visible: ui.total === 0; width: 360; anchors.horizontalCenter: parent.horizontalCenter; y: Math.round(parent.height * 0.26) }
             }
             Preview { visible: !root.wall; x: card.width - width; width: root.f.pane; height: parent.height }
@@ -81,13 +81,23 @@ Item {
         Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border { width: 1; color: Theme.c.edge } }
     }
     Tips { id: tips; anchors.fill: parent }
+    DropArea { x: card.x; y: card.y; width: card.width; height: card.height; onExited: ui.dragLeft() }
+    function home() { list.go(0, true); cards.go(0, true); wallSheet.go(0, true); if (search.input.text !== ui.query) search.input.text = ui.query; search.input.forceActiveFocus() }
 
     Connections {
         target: ui
-        function onLayoutChanged() { const next = JSON.parse(ui.layout); (next.kind === "list" ? list : next.kind === "cards" ? cards : wallSheet).take(next) }
+        function onLayoutChanged() { root.take() }
         function onAtChanged() { root.sheet.reveal(ui.at, false) }
     }
-    Component.onCompleted: { const next = JSON.parse(ui.layout); if (next.kind) (next.kind === "list" ? list : next.kind === "cards" ? cards : wallSheet).take(next) }
+    function take() {
+        const s = root.sheet
+        if (s.key === ui.layoutKey) return s.go(0, true)
+        const next = JSON.parse(ui.layout)
+        if (next.kind !== s.kind) return
+        s.key = ui.layoutKey
+        s.take(next)
+    }
+    Component.onCompleted: take()
 
     // Escape and Enter work when they are let go of. The press only counts here if it began here.
     property int held: 0

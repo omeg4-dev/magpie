@@ -42,6 +42,9 @@ class Config:
     #: The short animation when the screenshot editor opens.
     shot_animation: bool = True
 
+    #: "qml", or "gtk" for the window from before v0.4.0.
+    window: str = "qml"
+
     #: How long a deleted entry stays recoverable.
     purge_days: int = 30
 
