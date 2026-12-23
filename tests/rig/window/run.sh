@@ -14,7 +14,7 @@ if [ "${1:-}" != --inside ]; then
   export XDG_RUNTIME_DIR="$(mktemp -d /tmp/magpie-rig.XXXXXX)"; chmod 700 "$XDG_RUNTIME_DIR"
   ln -s "$HYPR_REAL_RUNTIME/hypr" "$XDG_RUNTIME_DIR/hypr"            # hyprctl asks the nested one by its signature
   trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
-  dbus-run-session -- "$0" --inside "$@"
+  dbus-run-session --config-file="$HERE/bus.conf" -- "$0" --inside "$@"
   exit
 fi
 shift
@@ -27,4 +27,4 @@ unset LD_PRELOAD
 case "$1" in
   old.py) export GDK_BACKEND=wayland GSK_RENDERER=gl LD_PRELOAD=libgtk4-layer-shell.so ;;
 esac
-exec python3 "$HERE/$1" "${@:2}" 2> >(grep -vE "^(\[LOG\]|\[ERR\] \[pipewire|dbus-daemon|$)|runtime check failed" >&2)
+exec python3 "$HERE/$1" "${@:2}"

@@ -14,3 +14,5 @@ hl.config({
 -- The same rules the tool runs with for real.
 hl.layer_rule({ no_anim = true, blur = true, ignore_alpha = 0.05, match = { namespace = "magpie" } })
 hl.layer_rule({ no_anim = true, blur = true, ignore_alpha = 0.05, match = { namespace = "magpie-shot" } })
+-- The clipboard window in Qt. Its soft shadow is part of the surface and must not be blurred, hence the higher limit.
+hl.layer_rule({ no_anim = true, blur = true, ignore_alpha = 0.6, match = { namespace = "magpie-window" } })
