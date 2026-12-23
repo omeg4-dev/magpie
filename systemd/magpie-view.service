@@ -9,6 +9,10 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+# GTK would pick Vulkan. Here GL uploads a freshly painted arrow about twice as
+# fast, which is the difference between an arrow that follows the hand and one
+# that comes after it.
+Environment=GSK_RENDERER=gl
 ExecStart=%h/.local/bin/magpie view --hidden
 # on-failure, not always: a second `magpie view --hidden` hands its
 # request to the instance already running and exits cleanly, and
