@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import search
+
 __all__ = ["Store", "Entry", "Month", "kind_of", "month_bounds"]
 
 #: How much of an entry the list shows. Long enough to recognise a paragraph,
@@ -101,6 +103,11 @@ _LIST_COLUMNS_JOINED = (
     " entry.bytes, entry.first_seen_ms, entry.last_seen_ms, entry.times_seen, entry.starred,"
     " entry.deleted_at_ms, entry.time_approx, entry.preview, entry.ocr_ms,"
     f" substr(entry.text, 1, {LIST_TEXT}) AS text")
+
+
+#: What a list of everything needs to know about each, in the order of `window.shelf.Item`.
+_INDEX_COLUMNS = ("id", "sha256", "kind", "mime", "source", "path", "bytes", "first_seen_ms", "last_seen_ms",
+                  "times_seen", "starred", "time_approx")
 
 
 @dataclass(frozen=True)
@@ -429,6 +436,36 @@ class Store:
             f" WHERE entry_fts MATCH ? AND {' AND '.join(where)}"
             " ORDER BY entry.last_seen_ms DESC, entry.id DESC LIMIT ?", params)
         return [_entry(row) for row in rows]
+
+    def index(self, *, query: str = "", source: str | None = None, starred: bool | None = None) -> list[tuple]:
+        """Every entry there is, newest first, without its text: cheap enough to hold all of them at once."""
+        match = search.fts(query)
+        where, params = ["entry.deleted_at_ms IS NULL"], []
+        if match:
+            where.append("entry_fts MATCH ?")
+            params.append(match)
+        if source is not None:
+            where.append("entry.source = ?")
+            params.append(source)
+        if starred is not None:
+            where.append("entry.starred = ?")
+            params.append(1 if starred else 0)
+        table = "entry_fts JOIN entry ON entry.id = entry_fts.rowid" if match else "entry"
+        cursor = self.db.cursor()
+        cursor.row_factory = None
+        return cursor.execute(
+            f"SELECT {', '.join('entry.' + c for c in _INDEX_COLUMNS)} FROM {table} WHERE {' AND '.join(where)}"
+            " ORDER BY entry.last_seen_ms DESC, entry.id DESC", params).fetchall()
+
+    def texts(self, ids: list[int], size: int = 4000) -> dict[int, str]:
+        """The beginnings of these entries' texts."""
+        rows = self.db.execute(
+            f"SELECT id, substr(text, 1, ?) FROM entry WHERE id IN ({','.join('?' * len(ids))})", (size, *ids))
+        return {row[0]: row[1] for row in rows}
+
+    def file_of(self, entry) -> Path:
+        """The file that holds these bytes, wherever that is."""
+        return Path(entry.path) if entry.path is not None else self._blob_path(entry.sha256)
 
     def count(self, *, source: str | None = None,
               starred: bool | None = None) -> int:

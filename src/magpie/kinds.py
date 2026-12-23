@@ -111,6 +111,9 @@ _CSS_PROP_RE = re.compile(r"^\s*(?:--)?[a-z][a-z0-9-]*\s*:\s*[^;{}\n]+;\s*(?:/\*
 
 _CALL_RE = re.compile(r"\b(?:[a-z]+_[a-z0-9_]+|[a-z]+[A-Z][A-Za-z0-9]*)\s*\(")
 _PROMPT_RE = re.compile(r"^\s*(?:\$\s+|[❯➜]\s*)([A-Za-z_./~][A-Za-z0-9_./-]*)(?:\s+(.*))?$")
+#: What a prompt shows before its sign: a glyph, a folder, `user@host:folder`.
+_PROMPT_BEFORE_RE = re.compile(r"^(?:(?:\S{1,40}\s+){1,3}[❯➜]|\[?[\w.-]+@[\w.-]+[:\s][^$#]{0,60}[$#])\s*(\S.*)$")
+_PY_BLOCK_RE = re.compile(r"^(?:for\s+.+\s+in\s+.+|while\s+.+|with\s+.+|if\s+.+|else)\s*:$")
 _SHELL_SPECIAL_RE = re.compile(r"(?:\s--?[A-Za-z0-9]|\s(?:~?/|(?:\./|\.\./))|\s\|\s|\$[A-Za-z_{(]|\s&&\s|['\"])")
 _SHELL_IF_DO_RE = re.compile(r";\s*(?:do|then)\b|\[\[?\s+.+?\s+\]\]?")
 _SHELL_EXPORT_RE = re.compile(r"^export\s+[A-Za-z_]\w*=\S*")
@@ -210,6 +213,8 @@ def look(text: str) -> Look:
     if (res := _check_path(chunk)) is not None:
         return res
     if (res := _check_code(chunk)) is not None:
+        return res
+    if len(text) > LIMIT and (res := _check_long_json(chunk)) is not None:
         return res
     return Look("sentence")
 
@@ -376,6 +381,12 @@ def _check_path(chunk: str) -> Look | None:
     return Look("path", target=target, title=title) if title else None
 
 
+def _check_long_json(chunk: str) -> Look | None:
+    """The beginning of a JSON text that goes on after the part that is read."""
+    s = chunk.lstrip()
+    return Look("code", "json") if re.match(r'(?:\{\s*"[^"\n]+"\s*:|\[\s*(?:\{\s*"|\[|"[^"\n]*"\s*,|-?\d[\d.]*\s*,))', s) else None
+
+
 def _check_json(s: str) -> Look | None:
     """Detect complete JSON objects/arrays of more than one element or line."""
     if not ((s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]"))):
@@ -464,6 +475,8 @@ def _shebang_lang(first_line: str) -> str:
 
 def _shell_line_score(stripped: str) -> float:
     """Score a stripped line for shell command or prompt patterns."""
+    if m := _PROMPT_BEFORE_RE.match(stripped):
+        stripped = "$ " + m.group(1)
     if stripped[0] in ("$", "❯", "➜"):
         if m := _PROMPT_RE.match(stripped):
             cmd = m.group(1)
@@ -603,6 +616,9 @@ def _score_python_line(st: str, next_line: str, scores: dict[str, float]) -> flo
         if _PY_CLAUSE_RE.match(st):
             scores["python"] += 3.0
             return 3.0
+        if _PY_BLOCK_RE.match(st) and next_line[:1] in (" ", "\t") and re.search(r"[(=\[]|\b(?:return|pass|break|continue|yield)\b", next_line):
+            scores["python"] += 5.0
+            return 5.0
     if st.startswith(("from ", "import ")):
         if _PY_FROM_RE.match(st) or _PY_IMPORT_RE.match(st):
             scores["python"] += 5.0

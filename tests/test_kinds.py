@@ -333,3 +333,19 @@ def test_never_raises_on_200_random_unicode_strings() -> None:
         res = look(text)
         assert isinstance(res, Look)
         assert res.kind in ("link", "code", "path", "sentence")
+
+
+@pytest.mark.parametrize(("text", "language"), [
+    ("\U000f08c7 ~ \u276f systemctl --user restart nest-counter", "bash"),
+    ("~/nests main \u276f git status", "bash"),
+    ("robin@nest:~$ ls -la", "bash"),
+    ("for nest in nests:\n    print(nest)\n", "python"),
+    ('{"nests": [' + "1, " * 3000 + "2]}", "json"),
+])
+def test_prompts_loops_and_long_json_are_code(text, language):
+    assert (look(text).kind, look(text).language) == ("code", language)
+
+
+@pytest.mark.parametrize("text", ["kitty \u276f nice", "For the garden:\n    water, soil and patience", "robin@nest.example: call me #1 tomorrow"])
+def test_things_near_a_prompt_or_a_loop_stay_sentences(text):
+    assert look(text).kind == "sentence"

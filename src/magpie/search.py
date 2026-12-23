@@ -120,8 +120,10 @@ def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
-def marks(text: str, query: str) -> list[tuple[int, int]]:
-    """Return sorted, merged character ranges in ``text`` that made ``query`` match."""
+def marks(text: str, query: str, every: bool = True) -> list[tuple[int, int]]:
+    """Return sorted, merged character ranges in ``text`` that made ``query`` match.
+
+    With ``every`` off, a part of a text shows the words it has, although the others are somewhere else in it."""
     term_list = terms(query)
     if not term_list or not text:
         return []
@@ -137,7 +139,7 @@ def marks(text: str, query: str) -> list[tuple[int, int]]:
         if not q_tokens:
             return []
         hits = _match_term(text_tokens, q_tokens)
-        if not hits:
+        if not hits and every:
             return []
         raw.extend(hits)
 
@@ -201,7 +203,7 @@ def snippet(text: str, query: str, width: int = 120) -> tuple[str, list[tuple[in
     if not line:
         return "", []
 
-    hits = marks(line, query)
+    hits = marks(line, query, every=False)
     if len(line) <= width:
         return line, hits
     if width == 1:
