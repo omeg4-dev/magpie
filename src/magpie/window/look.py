@@ -6,6 +6,8 @@ text colour that cannot be read. A wallpaper is free to be pale yellow on white.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..palette import Palette, mix
 
 __all__ = ["roles", "contrast", "readable"]
@@ -41,6 +43,19 @@ def readable(colour: str, grounds: list[str], least: float = 4.5) -> str:
 
 
 def roles(p: Palette) -> dict[str, str | bool]:
+    """Every colour the window uses. A ground in the middle between black and white carries no readable text at all, so
+    such a surface is moved towards its own end first. Real palettes are never that far off."""
+    for _ in range(12):
+        found = _roles(p)
+        grounds = [found[g] for g in ("ink", "pane", "hover", "chosen", "well", "raised", "tile")]
+        if min(contrast(found[t], g) for t in ("text", "soft") for g in grounds) >= 4.5:
+            break
+        end = "#000000" if p.dark else "#ffffff"
+        p = replace(p, **{name: mix(getattr(p, name), end, 0.2) for name in ("surface", "surface_lowest", "primary")})
+    return found
+
+
+def _roles(p: Palette) -> dict[str, str | bool]:
     chosen = mix(p.surface, p.primary, 0.20)
     hover = p._step(0.055)
     well = p._toward_edge(0.30) if p.dark else p._step(0.045)
@@ -49,12 +64,14 @@ def roles(p: Palette) -> dict[str, str | bool]:
     text = readable(p.bone, grounds, 7)
     soft = readable(p.ash, grounds)
     accent = readable(p.accent, [p.surface, p.pane, p.rail, chosen], 3)
+    on_accent = readable(p.on_accent, [accent])
+    over = mix(accent, max(("#ffffff", "#000000"), key=lambda end: contrast(end, on_accent)), 0.16)      # away from what is written on it
     mark = mix(p.surface, p.primary, 0.42)
     code = {f"code_{name}": readable(mix(colour, p.primary, 0.22), [p.surface, p.pane, hover, chosen]) for name, colour in CODE.items()}
     return {
         "dark": p.dark, "rail": p.rail, "ink": p.surface, "pane": p.pane, "well": well, "raised": raised, "hover": hover, "chosen": chosen,
         "pressed": mix(p.surface, p.primary, 0.28), "line": p.quill, "edge": p.edge, "tile": p._step(0.045),
-        "text": text, "soft": soft, "railText": readable(p.ash, [p.rail]), "accent": accent, "accentHover": mix(accent, text, 0.18),
-        "onAccent": readable(p.on_accent, [accent, mix(accent, text, 0.18)]), "danger": readable(p.danger, [p.surface, p.pane, raised]),
+        "text": text, "soft": soft, "railText": readable(p.ash, [p.rail]), "accent": accent, "accentHover": over,
+        "onAccent": on_accent, "danger": readable(p.danger, [p.surface, p.pane, raised]),
         "gold": readable(p.gold, grounds, 3), "mark": mark, "onMark": readable(text, [mark]), "code_comment": soft, **code,
     }

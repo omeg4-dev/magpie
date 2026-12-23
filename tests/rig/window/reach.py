@@ -53,7 +53,7 @@ def script(w):
         w.ui.select(300)
         yield 0.3
         before, chosen = seen(w), w.ui.shelf.selected.id
-        new = other.add_text(f"a new copy while {mode} is open")
+        new = other.add(f"a new copy while {mode} is open".encode(), "text/plain;charset=utf-8").id
         yield 0.5
         got = w.ui.shelf.items[0].id
         after = seen(w)
@@ -68,7 +68,7 @@ def script(w):
         yield 0.3
         keys(w, "Control+Home")
         yield 0.3
-        new = other.add_text(f"another one while {mode} shows the newest")
+        new = other.add(f"another one while {mode} shows the newest".encode(), "text/plain;charset=utf-8").id
         yield 0.5
         check(f"{mode}: at the top the new one is seen", w.ui.shelf.items[0].id == new and w.panel.property("sheet").property("contentY") < 1)
         other.delete(new)
@@ -76,13 +76,15 @@ def script(w):
         w.close()
         yield 0.3
 
+    w.open("clipboard")
+    yield 0.4
     for name, query, least in (("two words, turned round", "whistle mountain", 1), ("a quotation", '"mountain whistle"', 1), ("a link as typed", "example.org/birds/magpie?ref", 1),
                                ("a path as typed", "/srv/nests/2026", 1)):
         w.ui.setQuery("")
         w.ui.setMode("clipboard")
         w.ui.setQuery(query)
         yield 0.1
-        there, line = len(w.ui.shelf.items), len(other.search(query, limit=5000))
+        there, line = len(w.ui.shelf.items), len(other.search(query, limit=5000, source="clipboard"))
         check(f"search: {name}", there >= least and there == line, there, line)
     sys.stdout.flush()
     assert not bad, bad

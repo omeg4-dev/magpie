@@ -12,11 +12,15 @@ from magpie.window.look import contrast, roles
 from magpie.window.shelf import Shelf
 
 
+def put(store, text, **more):
+    return store.add(text.encode(), "text/plain;charset=utf-8", **more).id
+
+
 @pytest.fixture
 def store(tmp_path):
     s = Store(tmp_path)
     for n in range(6):
-        s.add_text(f"entry number {n}", at_ms=1_700_000_000_000 + n * 1000)
+        put(s, f"entry number {n}", at_ms=1_700_000_000_000 + n * 1000)
     return s
 
 
@@ -33,7 +37,7 @@ def test_a_copy_from_elsewhere_leaves_the_selection_on_its_entry(store):
     shelf = Shelf(store)
     shelf.select(2)
     chosen = shelf.selected.id
-    Store(store.root).add_text("from another process")
+    put(Store(store.root), "from another process")
     change = shelf.refresh()
     assert (change.how, change.cut, change.by) == ("moved", 0, 1)
     assert shelf.selected.id == chosen and shelf.at == 3
@@ -75,7 +79,7 @@ def test_a_tab_that_was_kept_knows_what_was_deleted_and_starred_elsewhere(store)
     shelf.delete()
     shelf.set_mode("grid")
     assert names(shelf) == list("43210")
-    Store(store.root).add_text("entry number 9")
+    put(Store(store.root), "entry number 9")
     shelf.set_mode("clipboard")
     assert names(shelf)[0] == "9"
 
@@ -93,7 +97,7 @@ def test_search_and_tabs_do_not_mix(store):
 def test_one_month_and_back(tmp_path):
     store = Store(tmp_path)
     for n, day in enumerate((1_700_000_000_000, 1_700_100_000_000, 1_690_000_000_000)):
-        store.add_text(f"entry {n}", at_ms=day)
+        put(store, f"entry {n}", at_ms=day)
     shelf = Shelf(store)
     shelf.select(2)
     shelf.set_only((2023, 7))
