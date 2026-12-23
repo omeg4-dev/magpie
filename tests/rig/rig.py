@@ -11,8 +11,8 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -21,8 +21,14 @@ gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
+from magpie.shot import output  # noqa: E402
+
 assert os.environ.get("RIG_OUT") and os.environ.get("MAGPIE_CONFIG"), "start me with run.sh"
 OUT = os.environ["RIG_OUT"]
+
+# Saving tells the real desktop not to announce the copy. From in here that would mute a real one.
+output.IGNORE_FLAG = Path(OUT) / "ignore_clip_notify"
+
 now = time.perf_counter
 
 

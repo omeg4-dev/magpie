@@ -1,7 +1,6 @@
 """Every shortcut, pressed for real with wtype, inside the nested session only."""
 
 import json
-import os
 import subprocess
 
 from rig import Rig, finish, picture

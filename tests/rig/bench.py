@@ -12,7 +12,7 @@ import sys
 
 from PIL import Image
 
-from rig import OUT, Rig, finish, now, picture, stats
+from rig import Rig, finish, now, picture, stats
 
 rig = Rig()
 e = rig.editor

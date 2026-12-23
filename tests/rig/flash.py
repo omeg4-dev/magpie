@@ -3,7 +3,6 @@ may be dimmed twice. The desktop is bright magenta."""
 
 import os
 import subprocess
-import time
 
 from rig import OUT, Gdk, Gtk, Rig, finish
 from gi.repository import Gtk4LayerShell as Layer

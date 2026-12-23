@@ -12,7 +12,7 @@ import time
 import gi
 from PIL import Image, ImageDraw, ImageFilter
 
-from rig import OUT, Gdk, Gesture, Gtk, Rig, finish, picture
+from rig import OUT, Gesture, Gtk, Rig, finish, picture
 
 gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gtk4LayerShell as Layer  # noqa: E402
