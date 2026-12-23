@@ -73,7 +73,7 @@ On a monitor at 125 % the old editor showed your screenshot slightly out of focu
 trait in a tool for pointing at details. Now one pixel of the picture is one pixel of the screen
 whenever it fits, and the frame is drawn by the graphics card.
 
-| | v0.2.0 | v0.3.0 |
+| | Old editor | v0.3.0 |
 |---|---|---|
 | Contrast left in a one-pixel pattern at 125 % | 7–9 % | 100 % |
 | Redraw while dragging an arrow, median | 9.6 ms | 1.8 ms |
