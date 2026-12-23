@@ -82,6 +82,27 @@ COLUMNS_ADDED_LATER = [
 COLUMNS_RENAMED = [("pinned", "starred")]
 
 
+#: How much of a copied text the list queries bring back. The rows and the
+#: cards show a few lines; the whole of a hundred-kilobyte paste, times two
+#: thousand rows, was most of a tab's query. `Store.get` has the whole text,
+#: and the window asks for it when an entry is selected.
+LIST_TEXT = 2000
+
+_LIST_COLUMNS = (
+    "id, key, sha256, kind, mime, source, path, bytes, first_seen_ms, last_seen_ms,"
+    " times_seen, starred, deleted_at_ms, time_approx, preview, ocr_ms,"
+    f" substr(text, 1, {LIST_TEXT}) AS text")
+
+
+#: The same, for the search query, where `text` also names a column of the
+#: full-text table and has to be said as `entry.text`.
+_LIST_COLUMNS_JOINED = (
+    "entry.id, entry.key, entry.sha256, entry.kind, entry.mime, entry.source, entry.path,"
+    " entry.bytes, entry.first_seen_ms, entry.last_seen_ms, entry.times_seen, entry.starred,"
+    " entry.deleted_at_ms, entry.time_approx, entry.preview, entry.ocr_ms,"
+    f" substr(entry.text, 1, {LIST_TEXT}) AS text")
+
+
 @dataclass(frozen=True)
 class Month:
     """One month that has something in it, and how much."""
@@ -168,6 +189,14 @@ class Store:
         self.db.execute("PRAGMA synchronous = NORMAL")
         self.db.executescript(SCHEMA)
         self._migrate()
+
+    def version(self) -> int:
+        """Changes whenever *another* connection committed — the watcher, say.
+
+        Cheap enough to ask on every keypress, which is what it is for: the
+        window only re-queries when something was copied since it last looked.
+        """
+        return self.db.execute("PRAGMA data_version").fetchone()[0]
 
     def _migrate(self) -> None:
         """Bring an older store up to the current schema.
@@ -285,6 +314,51 @@ class Store:
             return Path(entry.path).read_bytes()
         return self._blob_path(entry.sha256).read_bytes()
 
+    def payload_head(self, entry: Entry, size: int) -> bytes:
+        """The first `size` bytes of the payload: enough for a picture's header."""
+        path = Path(entry.path) if entry.path is not None else self._blob_path(entry.sha256)
+        with open(path, "rb") as f:
+            return f.read(size)
+
+    def file_for(self, entry: Entry, folder: Path | str | None = None) -> str | None:
+        """Where this entry's picture lives as an ordinary file, if anywhere.
+
+        A screenshot already says. A copy of one — which is how it reaches the
+        clipboard — has no file of its own, but its bytes are the folder's file,
+        so the same hash finds it. Anything else (text, a picture copied out of
+        a browser) lives only in the store's blobs, which are not for pasting.
+
+        The folder is only indexed hourly, so a screenshot taken a minute ago is
+        not in the store yet. With `folder` given, the month it was taken in is
+        looked through for a file of the same size and then the same hash, and
+        what is found is indexed so the next ask is a plain lookup.
+        """
+        if entry.path:
+            return entry.path if os.path.exists(entry.path) else None
+        rows = self.db.execute(
+            "SELECT path FROM entry WHERE sha256 = ? AND source = 'screenshot'"
+            " AND path IS NOT NULL AND deleted_at_ms IS NULL"
+            " ORDER BY last_seen_ms DESC", (entry.sha256,))
+        found = next((r["path"] for r in rows if os.path.exists(r["path"])), None)
+        if found or folder is None or not entry.is_image:
+            return found
+        return self._find_in_folder(entry, Path(folder))
+
+    def _find_in_folder(self, entry: Entry, folder: Path) -> str | None:
+        month = time.strftime("%Y-%m", time.localtime(entry.first_seen_ms / 1000))
+        files = [*folder.glob(f"{month}/*"), *folder.glob(f"*/{month}/*")]
+        for path in sorted(files, key=_mtime, reverse=True):
+            try:
+                if path.stat().st_size != entry.bytes:
+                    continue
+                if hashlib.sha256(path.read_bytes()).hexdigest() != entry.sha256:
+                    continue
+            except OSError:
+                continue
+            self.add_file(path, source="screenshot", mime=entry.mime)
+            return str(path.resolve())
+        return None
+
     def months(self, source: str | None = None) -> list[Month]:
         """Which months have anything in them, oldest first, with counts.
 
@@ -324,7 +398,7 @@ class Store:
             params.extend(month_bounds(*month))
         params.append(limit)
         rows = self.db.execute(
-            f"SELECT * FROM entry WHERE {' AND '.join(where)}"
+            f"SELECT {_LIST_COLUMNS} FROM entry WHERE {' AND '.join(where)}"
             " ORDER BY last_seen_ms DESC, id DESC LIMIT ?", params)
         return [_entry(row) for row in rows]
 
@@ -351,7 +425,7 @@ class Store:
             params.extend(month_bounds(*month))
         params.append(limit)
         rows = self.db.execute(
-            "SELECT entry.* FROM entry_fts JOIN entry ON entry.id = entry_fts.rowid"
+            f"SELECT {_LIST_COLUMNS_JOINED} FROM entry_fts JOIN entry ON entry.id = entry_fts.rowid"
             f" WHERE entry_fts MATCH ? AND {' AND '.join(where)}"
             " ORDER BY entry.last_seen_ms DESC, entry.id DESC LIMIT ?", params)
         return [_entry(row) for row in rows]
@@ -439,6 +513,13 @@ class Store:
 
 
 # -- turning bytes into something a list can show --------------------------
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _entry(row: sqlite3.Row) -> Entry:

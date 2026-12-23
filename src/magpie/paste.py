@@ -12,7 +12,7 @@ import subprocess
 
 from .store import Entry, Store
 
-__all__ = ["to_clipboard"]
+__all__ = ["to_clipboard", "path_to_clipboard"]
 
 
 def _run(argv: list[str], data: bytes) -> int:
@@ -38,4 +38,15 @@ def to_clipboard(store: Store, entry: Entry, run=_run) -> bool:
         # Keep a missing wl-copy/Wayland connection from taking down the
         # already-warm viewer.  The selected screenshot remains available for
         # another attempt once the session is ready.
+        return False
+
+
+def path_to_clipboard(store: Store, entry: Entry, run=_run, folder=None) -> bool:
+    """Offer where this entry lives on disk, as text. False if it has no file."""
+    path = store.file_for(entry, folder)
+    if path is None:
+        return False
+    try:
+        return run(["wl-copy", "--type", "text/plain"], path.encode()) == 0
+    except OSError:
         return False
