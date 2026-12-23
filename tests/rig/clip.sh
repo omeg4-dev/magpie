@@ -3,10 +3,18 @@
 # magpie is a single-instance program, and on the real bus this would open the real one.
 set -eu
 HERE="$(dirname "$(readlink -f "$0")")"
-if [ "${1:-}" != inside ]; then exec dbus-run-session -- "$0" inside; fi
 RUN="${MAGPIE_RIG:-$HOME/.cache/claude-scratch/magpie/rig}"
-. "$RUN/env"
-[ "$(hyprctl -j monitors | jq -r '.[].name')" = R1 ] || { echo "not the nested session"; exit 1; }
+if [ "${1:-}" != inside ]; then
+  . "$RUN/env"
+  [ "$(hyprctl -j monitors | jq -r '.[].name')" = R1 ] || { echo "not the nested session"; exit 1; }
+  # A runtime folder of its own as well: what starts on the new bus (accessibility,
+  # for one) would otherwise put its sockets over those of the real session.
+  export WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+  export XDG_RUNTIME_DIR="$(mktemp -d)"
+  trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+  dbus-run-session -- "$0" inside
+  exit
+fi
 export GTK_A11Y=none PYTHONPATH="$(cd "$HERE/../.." && pwd)/src" GDK_BACKEND=wayland LD_PRELOAD=libgtk4-layer-shell.so
 export XDG_STATE_HOME="$RUN/clip/state" XDG_CACHE_HOME="$RUN/clip/cache" MAGPIE_CONFIG="$RUN/clip.toml"
 mkdir -p "$RUN/clip/shots" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"

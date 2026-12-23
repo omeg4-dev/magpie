@@ -2,41 +2,92 @@
 
 # 🐦‍⬛ magpie
 
-**A clipboard that keeps everything — including the pictures.**
+**A clipboard that keeps everything, and a screenshot tool that draws the red arrow.**
 
-The copies, the images, and the screenshot folder they mostly came from.
-Every screenshot is read by OCR, so *"that receipt from the electricity people"*
-is a search instead of an afternoon of scrolling.
+Two halves of one resident process on a Wayland desktop. One remembers what you copied.
+The other makes the pictures it ends up remembering.
 
-<img src="docs/demo.gif" width="720" alt="The magpie gallery">
+<img src="docs/shot.gif" width="760" alt="Dragging a region, drawing a curved red arrow and a circle in one movement each, saving">
 
 </div>
 
 ---
 
-### ✨ Why
+## 📸 The screenshot tool
 
-Noctalia's clipboard is an `index.json` rewritten in full on every copy. That's why it caps
-out: the setting says a hundred thousand entries and the file holds a hundred and thirteen.
+```
+Ctrl + Print    drag a region        (frozen, magnifier, live size)
+Super + Print   the focused monitor
+Alt + Print     every monitor in one picture
+```
 
-magpie is SQLite. The hundred-thousandth copy costs exactly what the tenth did, and nothing
-gets thrown away to make room.
+The screen freezes the instant the key goes down, because nothing has to start. Let go of the
+region and the editor is standing over it. **Enter** saves: to a file, to the clipboard and into
+the store, with a notification to open or upload it. **Escape** pretends none of this happened.
 
-### 📸 It reads your screenshots
+### The arrow
 
-A screenshot is a document you can't search, which is the whole problem with a folder of three
-thousand of them.
+Most screenshots need exactly one thing, and it is a fat red arrow of the kind that used to
+promise you wouldn't believe number seven. So that is what got the attention.
 
-Reading one is deliberately extravagant — read once, searched for years. Each picture is
-flattened and then prepared several ways: **as it is**, **doubled** with a sharpen and a
-contrast stretch (inverted first if the picture is dark, which is how a dark UI at 100% scale
-becomes readable), and **tripled** if the text is too small to resolve at all. Every version is
-read, and the wordiest answer wins. Results land in an FTS index.
+Press **A** and drag. The arrow follows your hand: a bow gives a bow, an S gives an S, and a
+drag that was *meant* to be straight comes out straight, wobble and all. The tip ends on the
+pixel you let go of. Afterwards the middle handle bends it further.
 
-Flattening comes first, always: a screenshot is RGBA, and inverting a transparent pixel turns
-the whole picture into one flat colour that reads as nothing. That one cost an afternoon.
+Press **O** and loop around something, roughly, as with a pen. It becomes a clean ring.
+Corner to corner works as well.
 
-### ⌨️ Keys
+Both come in five styles: **classic swoosh**, **white outline**, **puffy 3D**, **marker** and
+**plain**. Press the same key again for the next one. It remembers which you like.
+
+<div align="center">
+<img src="docs/styles.png" width="760" alt="All five styles: bowed, S-shaped, straight and short arrows, and rings">
+</div>
+
+### The rest of the drawer
+
+| Key | | Key | |
+|---|---|---|---|
+| `A` | arrow, again for the next style | `O` | circle, again for the next style |
+| `R` | box | `P` | pen |
+| `T` | text | `B` | blur |
+| `C` | crop | `E` | emoji |
+| `L` `H` `N` | line, highlighter, numbered step | `X` `D` | pixelate, solid redaction |
+| `V` | put the tool down | `F` | fill a box or circle |
+| `1`…`9` | colour | `[` `]` | size |
+| `U` `Shift+U` | AI upscale, 2× or 4× | `Ctrl+Z` | undo |
+
+It opens with no tool in hand, so a stray drag does nothing. Hold **Shift** for an arrow in steps
+of 45°. The wheel zooms and Space pans. Everything you draw stays an object until you save: click
+it to move, bend or resize it.
+
+Blur, pixelate and redaction are baked into the saved pixels. What was underneath is gone, not hidden.
+
+Emoji are drawn in the font of the platform you choose (Apple, WhatsApp, Google, Microsoft,
+OpenMoji, JoyPixels). Those fonts are other people's and not in this repository: put the `.ttf`
+files in `~/.local/share/magpie-fonts/` and whatever is there shows up in the picker.
+
+### Sharp, and not late
+
+On a monitor at 125 % the old editor showed your screenshot slightly out of focus, which is a poor
+trait in a tool for pointing at details. Now one pixel of the picture is one pixel of the screen
+whenever it fits, and the frame is drawn by the graphics card.
+
+| | v0.2.0 | v0.3.0 |
+|---|---|---|
+| Contrast left in a one-pixel pattern at 125 % | 7–9 % | 100 % |
+| Redraw while dragging an arrow, median | 9.6 ms | 1.8 ms |
+| Worst redraw while dragging a blur | 57 ms | 3.8 ms |
+
+*(2560×1440, ten marks already on it, one particular desktop. Yours will differ, but in the same direction.)*
+
+---
+
+## 📋 The clipboard
+
+<div align="center">
+<img src="docs/demo.gif" width="720" alt="The magpie gallery">
+</div>
 
 ```
 Super + V           the clipboard
@@ -46,50 +97,44 @@ Escape              close          Enter    copy and close
 anything else       goes into the filter box
 ```
 
-Escape and Enter act on **release**, not press — closing on the press hands the keyboard back
-before the key is let go, and the window underneath gets the release. That's how Escape used
-to dismiss the dialog behind the clipboard, and how Enter left a newline in the editor.
+### It doesn't forget
 
-### 📸 It takes them, too
+Noctalia's clipboard is an `index.json` rewritten in full on every copy. That's why it caps out:
+the setting says a hundred thousand entries and the file holds a hundred and thirteen.
 
-`magpie shot` is a screenshot tool that lives in the same resident process as the clipboard,
-so a screenshot appears the instant the key goes down — nothing starts, nothing loads.
+magpie is SQLite. The hundred-thousandth copy costs exactly what the tenth did, and nothing gets
+thrown away to make room.
 
-```
-Ctrl + Print    drag a region        (frozen, magnifier, live size)
-Super + Print   the focused monitor
-Alt + Print     every monitor in one picture
-```
+### It reads your screenshots
 
-The screen is grabbed once, frozen, and dimmed except for your region; letting go opens the
-editor over it. **Enter** saves — to `YYYY-MM/DD-MM-YYYY--HH-MM-SS.png`, to the clipboard and into
-this store, with a notification (Open / Upload) — and **Escape** closes without saving.
-The editor has arrows, lines, rectangles, ellipses, pen and highlighter, text, numbered steps,
-blur, pixelate and solid redaction (baked into the pixels: what is underneath is gone), and an
-emoji picker that draws each emoji in the font of the platform you choose (Apple, WhatsApp,
-Google, Microsoft, OpenMoji, JoyPixels). Objects stay editable until you save: click one to move
-or resize it, Ctrl+Z to undo. **C** crops the picture afterwards: drag a box, adjust its handles,
-**Enter** applies it (Escape drops the box, Ctrl+Z brings the pixels back).
+A folder of three thousand screenshots is three thousand documents you can't search. magpie runs
+OCR over every one, so *"that receipt from the electricity people"* is a search instead of an
+afternoon of scrolling.
 
-The emoji fonts are not in this repository (they are other people's); put the `.ttf` files in
-`~/.local/share/magpie-fonts/` and the platforms whose fonts are there appear in the picker.
-Emoji names come from the Unicode CLDR data in `src/magpie/shot/data/emoji.tsv`.
+Reading is deliberately extravagant: read once, searched for years. Each picture is flattened and
+then tried several ways: **as it is**, **doubled** with a sharpen and a contrast stretch (inverted
+first if it is dark), and **tripled** if the text is too small to resolve at all. The wordiest
+answer wins.
 
-### 🔊 And it makes three sounds
+Flattening comes first, always. A screenshot is RGBA, and inverting a transparent pixel turns the
+whole picture into one flat colour that reads as nothing. That one cost an afternoon.
 
-Opening is a **click** — seven milliseconds of noise under a steep decay, a switch rather than
-a notification, because it happens every single time and has to be the kind of sound you stop
-hearing. Copying is **one short note**, the only confirmation you get.
+---
 
-A screenshot gets a third — a faint shutter tick and two soft bell notes a fifth apart, going up.
+## 🔊 Small things both halves agree on
 
-All of them spawn detached. A window that waits eighty milliseconds for a speaker is worse than a
-silent one.
+**Escape and Enter act on release, not press.** Closing on the press hands the keyboard back
+before the key is let go, and the window underneath gets the release. That's how Escape used to
+dismiss the dialog behind the clipboard, and how Enter left a newline in the editor.
 
-### 🚀 Running it
+**Three sounds.** Opening is a click: seven milliseconds of noise, the kind you stop hearing.
+Copying is one short note. A screenshot gets a faint shutter tick and two soft bells, going up.
+None of them is ever waited for.
+
+## 🚀 Running it
 
 ```sh
-magpie view              # the window
+magpie view              # the clipboard window
 magpie shot [mode]       # screenshot: region (default), monitor, all
 magpie search <query>    # find entries by their words
 magpie shots [query]     # the screenshot browser
@@ -97,27 +142,31 @@ magpie ocr [n]           # read pictures nobody has read yet
 magpie stats             # what the store holds
 ```
 
-Timers keep it fed; `wl-paste --watch magpie store` catches every copy.
+`systemd/` has the service that keeps the window warm and the timers that feed it;
+`wl-paste --watch magpie store` catches every copy. The service asks GTK for its GL renderer,
+which here redraws an arrow about twice as fast as Vulkan. If your graphics card disagrees,
+delete that line.
 
-### 🧪 Trying it without showing anyone your clipboard
+## 🧪 Trying it without showing anyone your clipboard
 
 ```sh
 MAGPIE_CONFIG=/path/to/demo.toml magpie view
 ```
 
-Points the whole program at another config, and so at another store. A sandboxed viewer also
-takes its own identity rather than activating the instance already running — otherwise the
-real clipboard answers and the sandbox is ignored in silence. *(The demo above is a planted
-store. Ask me how I know.)*
+Points the whole program at another config, and so at another store. A sandboxed viewer also takes
+its own identity rather than activating the instance already running. Otherwise the real clipboard
+answers and the sandbox is ignored in silence. *(The pictures here are planted. Ask me how I know.)*
 
-### ✅ Tests
+## ✅ Tests
 
 ```sh
-python -m pytest      # 262 passed
+python -m pytest          # 495 passed
+tests/rig/up.sh           # a nested Hyprland, for what only a real screen can tell
+tests/rig/run.sh bench.py # sharpness and redraw times, in there
 ```
 
-📓 The long version — the recovery of 815 entries from two dead stores, and why every decision
-went the way it did — is in [`docs/notes.md`](docs/notes.md).
+📓 The long version, with the recovery of 815 entries from two dead stores and why every decision
+went the way it did, is in [`docs/notes.md`](docs/notes.md).
 
 ---
 
