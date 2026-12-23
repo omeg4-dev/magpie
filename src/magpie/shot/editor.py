@@ -27,6 +27,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 from ..palette import Palette, _rgb, read  # noqa: E402
 from ..config import load  # noqa: E402
 from . import icons, upscale  # noqa: E402
+from .crop import CropBox  # noqa: E402
 from .style import OPENING  # noqa: E402
 from .emojipicker import EmojiPicker  # noqa: E402
 from .model import (PALETTE, Arrow, Badge, Blur, Doc, Ellipse, Highlighter, Item,  # noqa: E402
@@ -54,6 +55,7 @@ TOOLS = (
     (Tool.BLUR, "blur", "Blur", "b"),
     (Tool.PIXELATE, "pixelate", "Pixelate", "x"),
     (Tool.REDACT, "redact", "Redact (solid bar)", "d"),
+    (Tool.CROP, "crop", "Crop  (drag a box, Enter applies, Esc drops it)", "c"),
     (Tool.STICKER, "sticker", "Emoji", "e"),
 )
 
@@ -65,7 +67,8 @@ ZOOM_STEP = 1.15   # one wheel notch, one + or - key press
 MAX_UPSCALED_PIXELS = 36_000_000   # the biggest picture a 2x/4x upscale may produce
 
 CURSORS = {"nw": "nwse-resize", "se": "nwse-resize", "ne": "nesw-resize",
-           "sw": "nesw-resize", "p0": "crosshair", "p1": "crosshair"}
+           "sw": "nesw-resize", "n": "ns-resize", "s": "ns-resize",
+           "e": "ew-resize", "w": "ew-resize", "p0": "crosshair", "p1": "crosshair"}
 
 
 class _Dot(Gtk.DrawingArea):
@@ -135,6 +138,7 @@ class Editor(Gtk.Window):
         self._destination = ""
         self._job: upscale.Job | None = None
         self._upscaled = 1
+        self._crop: CropBox | None = None   # the box being shaped, not applied yet
         self.selected: Item | None = None
         self.editing: Item | None = None
         self._drag: tuple | None = None
@@ -394,6 +398,8 @@ class Editor(Gtk.Window):
         Gtk4LayerShell.set_monitor(self, gdk_monitor)
         self.doc = Doc(image.get_width(), image.get_height())
         self.renderer = Renderer(image)
+        self.doc.base = self.renderer
+        self._crop = None
         self.selected = None
         self.editing = None
         self._drag = None
@@ -423,7 +429,8 @@ class Editor(Gtk.Window):
         self._ppl = pixels_per_logical
         self._new_view(view_w, view_h, scale)
 
-        self._set_tool(Tool.ARROW if self.tool is Tool.SELECT else self.tool, force=True)
+        self._set_tool(Tool.ARROW if self.tool in (Tool.SELECT, Tool.CROP) else self.tool,
+                       force=True)
         self._refresh_actions()
         self._refresh_info()
         self.canvas.queue_draw()
@@ -465,6 +472,7 @@ class Editor(Gtk.Window):
         self.picker.popdown()
         self.set_visible(False)
         self.renderer = None
+        self._crop = None
         self.selected = self.editing = None
 
     # -- tool state ---------------------------------------------------------
@@ -483,6 +491,8 @@ class Editor(Gtk.Window):
         if tool is self.tool and not force:
             return
         self._finish_text()
+        if tool is not Tool.CROP:
+            self._crop = None
         self.tool = tool
         self._tool_buttons[tool].set_active(True)
         if tool is not Tool.SELECT:
@@ -495,8 +505,8 @@ class Editor(Gtk.Window):
     def _sync_options(self) -> None:
         """Show only the controls that mean something for what is selected."""
         subject = self.selected.kind if self.selected else self.tool.value
-        has_colour = subject not in ("blur", "pixelate", "select")
-        has_size = subject not in ("redact", "select")
+        has_colour = subject not in ("blur", "pixelate", "select", "crop")
+        has_size = subject not in ("redact", "select", "crop")
         has_fill = subject in ("rect", "ellipse")
         self.swatch_box.set_visible(has_colour)
         self.size_sep.set_visible(has_colour and has_size)
@@ -601,7 +611,13 @@ class Editor(Gtk.Window):
         ctx.stroke()
         hide = self.editing.id if self.editing is not None else None
         fast = scale < 1.0 and not self.renderer.has_view(scale)
+        ctx.save()
+        # What hangs over the picture's edge is not in the saved file, so it is
+        # not shown either (a crop can push things past it).
+        ctx.rectangle(0, 0, self.doc.width * scale, self.doc.height * scale)
+        ctx.clip()
         self.renderer.paint(ctx, self.doc.items, scale, hide=hide, fast=fast)
+        ctx.restore()
         if fast:
             # Shrinking a big screenshot properly takes tens of ms; while the wheel is
             # still turning show a quick version and do the good one when it pauses.
@@ -610,6 +626,8 @@ class Editor(Gtk.Window):
             self._fast_timer = GLib.timeout_add(120, self._sharpen)
         if self.selected is not None and self.selected is not self.editing:
             self._paint_selection(ctx, self.selected, scale)
+        if self._crop is not None:
+            self._paint_crop(ctx, self._crop, scale)
 
     def _sharpen(self) -> bool:
         self._fast_timer = 0
@@ -617,6 +635,34 @@ class Editor(Gtk.Window):
             self.renderer.warm_view(self.view.scale)
             self.canvas.queue_draw()
         return GLib.SOURCE_REMOVE
+
+    def _paint_crop(self, ctx: cairo.Context, crop: CropBox, scale: float) -> None:
+        r, g, b = (c / 255 for c in _rgb(self.palette.accent))
+        x, y, w, h = (v * scale for v in crop.rect)
+        ctx.save()
+        # Everything outside the box is dimmed: one path, two rectangles, even-odd.
+        ctx.rectangle(0, 0, self.doc.width * scale, self.doc.height * scale)
+        ctx.rectangle(x, y, w, h)
+        ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        ctx.set_source_rgba(0, 0, 0, 0.55)
+        ctx.fill()
+        ctx.set_line_width(1)
+        ctx.set_source_rgba(1, 1, 1, 0.35)
+        for i in (1, 2):
+            ctx.move_to(x + w * i / 3, y); ctx.line_to(x + w * i / 3, y + h)
+            ctx.move_to(x, y + h * i / 3); ctx.line_to(x + w, y + h * i / 3)
+        ctx.stroke()
+        ctx.set_source_rgba(1, 1, 1, 0.95)
+        ctx.rectangle(x, y, w, h)
+        ctx.stroke()
+        for hx, hy in crop.handles().values():
+            ctx.arc(hx * scale, hy * scale, HANDLE_PX / 2, 0, 2 * math.pi)
+            ctx.set_source_rgba(1, 1, 1, 1)
+            ctx.fill_preserve()
+            ctx.set_source_rgba(r, g, b, 1)
+            ctx.set_line_width(2)
+            ctx.stroke()
+        ctx.restore()
 
     def _paint_selection(self, ctx: cairo.Context, item: Item, scale: float) -> None:
         r, g, b = (c / 255 for c in _rgb(self.palette.accent))
@@ -666,6 +712,12 @@ class Editor(Gtk.Window):
             self.canvas.set_cursor_from_name("grab")
             return
         x, y = self._pos(sx, sy)
+        if self.tool is Tool.CROP:
+            name = self._crop_handle_at(x, y)
+            inside = self._crop is not None and self._crop.contains(x, y)
+            self.canvas.set_cursor_from_name(
+                CURSORS.get(name, "default") if name else "move" if inside else "crosshair")
+            return
         name = self._handle_at(self.selected, x, y)
         if name:
             cursor = CURSORS.get(name, "default")
@@ -677,6 +729,11 @@ class Editor(Gtk.Window):
 
     def _clicked(self, _gesture, n_press: int, sx: float, sy: float) -> None:
         if n_press != 2 or self.renderer is None:
+            return
+        if self.tool is Tool.CROP:
+            x, y = self._pos(sx, sy)
+            if self._crop is not None and self._crop.contains(x, y):
+                self._apply_crop()
             return
         item = self.doc.pick(*self._pos(sx, sy), 6 / self.scale)
         if isinstance(item, Text):
@@ -692,6 +749,10 @@ class Editor(Gtk.Window):
             return
         self._finish_text()
         x, y = self._pos(sx, sy)
+
+        if self.tool is Tool.CROP:
+            self._crop_begin(x, y)
+            return
 
         name = self._handle_at(self.selected, x, y)
         if name is not None:
@@ -762,6 +823,10 @@ class Editor(Gtk.Window):
         kind = self._drag[0]
         shift = bool(gesture.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
 
+        if kind.startswith("crop"):
+            self._crop_update(kind, x, y, shift)
+            self.canvas.queue_draw()
+            return
         if kind == "move":
             _, item, lx, ly, moved = self._drag
             item.translate(x - lx, y - ly)
@@ -804,6 +869,11 @@ class Editor(Gtk.Window):
         if drag[0] == "pan":
             self._pan_end(_gesture, _dx, _dy)
             return
+        if drag[0].startswith("crop"):
+            if self._crop is not None and not self._crop.big_enough:
+                self._crop = None    # a click, or a sliver: nothing to crop
+            self.canvas.queue_draw()
+            return
         kind, item = drag[0], drag[1]
         if kind == "move" and not drag[4]:
             self.doc.discard_checkpoint()
@@ -822,6 +892,64 @@ class Editor(Gtk.Window):
             _, _, w, h = item.bounds()
             return w < reach and h < reach
         return False
+
+    # -- crop ---------------------------------------------------------------
+
+    def _crop_handle_at(self, x: float, y: float) -> str | None:
+        if self._crop is None:
+            return None
+        reach = HANDLE_PX / self.scale
+        for name, (hx, hy) in self._crop.handles().items():
+            if math.hypot(x - hx, y - hy) <= reach:
+                return name
+        return None
+
+    def _crop_begin(self, x: float, y: float) -> None:
+        name = self._crop_handle_at(x, y)
+        if name is not None:
+            self._drag = ("crop-handle", name)
+        elif self._crop is not None and self._crop.contains(x, y):
+            self._drag = ("crop-move", x, y)
+        else:
+            self._drag = ("crop-new", x, y)
+
+    def _crop_update(self, kind: str, x: float, y: float, shift: bool) -> None:
+        if kind == "crop-new":
+            if self._crop is None:
+                self._crop = CropBox(self.doc.width, self.doc.height)
+            self._crop.draw_to((self._drag[1], self._drag[2]), x, y, keep_ratio=shift)
+        elif self._crop is None:
+            return
+        elif kind == "crop-move":
+            _, lx, ly = self._drag
+            self._crop.move(x - lx, y - ly)
+            self._drag = ("crop-move", x, y)
+        else:
+            self._crop.drag_handle(self._drag[1], x, y, keep_ratio=shift)
+
+    def _apply_crop(self) -> None:
+        crop = self._crop
+        if (crop is None or not crop.big_enough or self.renderer is None
+                or self._job is not None or self._sharpening()):
+            return
+        box = crop.box()
+        self._crop = None
+        if box == (0, 0, self.doc.width, self.doc.height):
+            self.canvas.queue_draw()     # the whole picture: nothing to cut
+            return
+        renderer = self.renderer.cropped(*box)
+        self.doc.crop(*box, renderer)
+        self.renderer = renderer
+        self._refit()
+        self._select(None)
+        self._refresh_info()
+
+    def _refit(self) -> None:
+        """A fresh viewport for a picture whose size changed (crop, undo of a crop),
+        at the size `open()` would have chosen: never bigger than 100 %."""
+        vw, vh = self.view.view_w, self.view.view_h
+        probe = Viewport(self.doc.width, self.doc.height, vw, vh, device_ratio=self._ppl)
+        self._new_view(vw, vh, min(probe.fit, 1.0 / self._ppl))
 
     # -- text ---------------------------------------------------------------
 
@@ -989,6 +1117,7 @@ class Editor(Gtk.Window):
                 or not self.up_buttons[factor].get_sensitive()):
             return
         self._finish_text()
+        self._crop = None
         renderer = self.renderer
         holder: list[upscale.Job] = []
         try:
@@ -1024,6 +1153,7 @@ class Editor(Gtk.Window):
         if self.renderer is not renderer:
             return GLib.SOURCE_REMOVE
         self.renderer = Renderer(from_pil(image))
+        self.doc.base = self.renderer
         # Everything drawn so far grows with the picture and stays where it was.
         self.doc.scale_all(factor, image.width, image.height)
         self._upscaled *= factor
@@ -1092,6 +1222,11 @@ class Editor(Gtk.Window):
             self.selected = None
         elif self.selected is not None:
             self.selected = self.doc.get(self.selected.id)
+        self._crop = None
+        if self.doc.base is not None and self.doc.base is not self.renderer:
+            self.renderer = self.doc.base      # undo/redo of a crop: other pixels, other size
+            self._refit()
+            self._refresh_info()
         self._sync_options()
         self._changed()
 
@@ -1191,9 +1326,16 @@ class Editor(Gtk.Window):
         if self.editing is not None or self.picker_open:
             return False
         if keyval == Gdk.KEY_Escape:
+            if self._crop is not None:      # Esc drops the box, not the screenshot
+                self._crop = None
+                self.canvas.queue_draw()
+                return True
             GLib.idle_add(self.cancel)
             return True
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if self._crop is not None and self._crop.big_enough:
+                GLib.idle_add(self._apply_crop)     # Enter applies the box, then saves as usual
+                return True
             GLib.idle_add(self.save)
             return True
         return False

@@ -64,6 +64,7 @@ class Tool(str, Enum):
     PIXELATE = "pixelate"
     REDACT = "redact"
     STICKER = "sticker"
+    CROP = "crop"
 
 
 # -- geometry ---------------------------------------------------------------
@@ -442,6 +443,16 @@ class Sticker(Item):
 
 # -- the document -----------------------------------------------------------
 
+@dataclass(eq=False)
+class State:
+    """One step of history: the objects, and the picture they sit on."""
+
+    items: list[Item]
+    width: int
+    height: int
+    base: object = None
+
+
 class Doc:
     """The picture's size, its objects in paint order, and the undo history.
 
@@ -457,8 +468,11 @@ class Doc:
         self.width = width
         self.height = height
         self.items: list[Item] = []
-        self._undo: list[list[Item]] = []
-        self._redo: list[list[Item]] = []
+        #: What the objects sit on; the editor puts its Renderer here. Opaque to
+        #: the Doc, but kept in the history so undoing a crop brings the pixels back.
+        self.base: object = None
+        self._undo: list[State] = []
+        self._redo: list[State] = []
         self._next_id = 1
 
     # -- sizes that depend on the picture -----------------------------------
@@ -518,6 +532,20 @@ class Doc:
         self.checkpoint()
         self.items.clear()
 
+    def crop(self, x: int, y: int, w: int, h: int, new_base: object) -> None:
+        """Keep only the (x, y, w, h) window of the picture. Objects move with it;
+        those left wholly outside are dropped (undo brings them back)."""
+        self.checkpoint()
+        for item in self.items:
+            item.translate(-x, -y)
+        self.items = [i for i in self.items if self._touches(i, w, h)]
+        self.width, self.height, self.base = w, h, new_base
+
+    @staticmethod
+    def _touches(item: Item, w: int, h: int) -> bool:
+        bx, by, bw, bh = item.bounds()
+        return bx < w and by < h and bx + bw > 0 and by + bh > 0
+
     def scale_all(self, f: float, new_w: int, new_h: int) -> None:
         self.width = new_w
         self.height = new_h
@@ -551,22 +579,26 @@ class Doc:
         if not self._undo:
             return False
         self._redo.append(self._snapshot())
-        self.items = self._undo.pop()
+        self._restore(self._undo.pop())
         return True
 
     def redo(self) -> bool:
         if not self._redo:
             return False
         self._undo.append(self._snapshot())
-        self.items = self._redo.pop()
+        self._restore(self._redo.pop())
         return True
 
     def every_item(self):
         """The live objects and every copy held by undo/redo, e.g. to swap a
         sticker's pixels everywhere it appears."""
         yield from self.items
-        for snapshot in (*self._undo, *self._redo):
-            yield from snapshot
+        for state in (*self._undo, *self._redo):
+            yield from state.items
 
-    def _snapshot(self) -> list[Item]:
-        return copy.deepcopy(self.items)
+    def _snapshot(self) -> State:
+        return State(copy.deepcopy(self.items), self.width, self.height, self.base)
+
+    def _restore(self, state: State) -> None:
+        self.items = state.items
+        self.width, self.height, self.base = state.width, state.height, state.base

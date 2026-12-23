@@ -155,6 +155,14 @@ class Renderer:
         if scale < 1.0:
             self._view(scale)
 
+    def cropped(self, x: int, y: int, w: int, h: int) -> "Renderer":
+        """A new Renderer over just the (x, y, w, h) window of the picture."""
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        ctx = cairo.Context(surface)
+        ctx.set_source_surface(self.base, -x, -y)
+        ctx.paint()
+        return Renderer(surface)
+
     def export_png(self, items) -> bytes:
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, self.width, self.height)
         self.paint(cairo.Context(surface), items, 1.0)

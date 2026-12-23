@@ -68,7 +68,8 @@ The editor has arrows, lines, rectangles, ellipses, pen and highlighter, text, n
 blur, pixelate and solid redaction (baked into the pixels: what is underneath is gone), and an
 emoji picker that draws each emoji in the font of the platform you choose (Apple, WhatsApp,
 Google, Microsoft, OpenMoji, JoyPixels). Objects stay editable until you save: click one to move
-or resize it, Ctrl+Z to undo.
+or resize it, Ctrl+Z to undo. **C** crops the picture afterwards: drag a box, adjust its handles,
+**Enter** applies it (Escape drops the box, Ctrl+Z brings the pixels back).
 
 The emoji fonts are not in this repository (they are other people's); put the `.ttf` files in
 `~/.local/share/magpie-fonts/` and the platforms whose fonts are there appear in the picker.

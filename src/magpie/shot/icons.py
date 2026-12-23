@@ -118,6 +118,12 @@ def _trash(c: cairo.Context) -> None:
     c.stroke()
 
 
+def _crop(c: cairo.Context) -> None:
+    c.move_to(8, 3.5); c.line_to(8, 16); c.line_to(20.5, 16)
+    c.move_to(3.5, 8); c.line_to(16, 8); c.line_to(16, 20.5)
+    c.stroke()
+
+
 def _check(c: cairo.Context) -> None:
     c.move_to(5, 12.5); c.line_to(10, 17.5); c.line_to(19.5, 7); c.stroke()
 
@@ -150,7 +156,7 @@ ICONS = {
     "select": _select, "arrow": _arrow, "line": _line, "rect": _rect,
     "ellipse": _ellipse, "pen": _pen, "highlighter": _highlighter, "text": _text,
     "badge": _badge, "blur": _blur, "pixelate": _pixelate, "redact": _redact,
-    "sticker": _emoji, "undo": _undo, "redo": _redo, "trash": _trash,
+    "sticker": _emoji, "crop": _crop, "undo": _undo, "redo": _redo, "trash": _trash,
     "check": _check, "close": _close, "fill": _fill,
 }
 NAMES = tuple(ICONS)
