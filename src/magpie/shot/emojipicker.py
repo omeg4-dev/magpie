@@ -9,7 +9,6 @@ own font, and what is placed on the screenshot is exactly that picture.
 
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
@@ -20,7 +19,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import emoji  # noqa: E402
+from . import emoji, prefs  # noqa: E402
 from .render import from_pil  # noqa: E402
 from .thumbs import Thumbs  # noqa: E402
 
@@ -141,22 +140,14 @@ class EmojiPicker(Gtk.Popover):
     # -- platform and state -------------------------------------------------
 
     def _load_platform(self) -> emoji.Platform:
-        wanted = None
-        try:
-            wanted = json.loads((STATE / "shot.json").read_text()).get("platform")
-        except (OSError, ValueError, AttributeError):
-            pass
+        wanted = prefs.get("platform", root=STATE)
         for p in self.platforms:
             if p.id == wanted:
                 return p
         return self.platforms[0]
 
     def _save_platform(self) -> None:
-        try:
-            STATE.mkdir(parents=True, exist_ok=True)
-            (STATE / "shot.json").write_text(json.dumps({"platform": self.platform.id}))
-        except OSError:
-            pass
+        prefs.put(STATE, platform=self.platform.id)
 
     def _platform_toggled(self, button: Gtk.ToggleButton, platform_id: str) -> None:
         if not button.get_active():

@@ -255,6 +255,9 @@ def resample(path: Sequence[Point], n: int) -> list[Point]:
 
 # -- fitting ----------------------------------------------------------------
 
+#: A drawn path is brought down to this many points. It runs on every pointer move.
+SAMPLES = 24
+
 
 def _solve_controls(pts: list[Point], ts: list[float]) -> tuple[Point, Point]:
     p0 = pts[0]
@@ -302,7 +305,18 @@ def _solve_controls(pts: list[Point], ts: list[float]) -> tuple[Point, Point]:
     return (c1, c2)
 
 
+def _turns_less_than_half(c: Cubic) -> bool:
+    """The control polygon bends by less than 180 degrees in all: such a curve can
+    neither cross itself nor come to a cusp, and nearly every drawn one is like that."""
+    legs = [(b[0] - a[0], b[1] - a[1]) for a, b in ((c.p0, c.c1), (c.c1, c.c2), (c.c2, c.p3))]
+    legs = [v for v in legs if v[0] or v[1]]
+    return sum(abs(math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]))
+               for a, b in zip(legs, legs[1:])) < math.pi - 0.05
+
+
 def _has_loop_or_cusp(c: Cubic) -> bool:
+    if _turns_less_than_half(c):
+        return False
     poly = c.flatten(32)
     n = len(poly) - 1
     # Adjacent segment sharp reversal detects cusps / sub-segment loops.
@@ -342,8 +356,8 @@ def fit(path: Sequence[Point]) -> Cubic:
         return line(path[0], path[-1])
     pts[-1] = path[-1]
 
-    if len(pts) > 48:
-        pts = resample(pts, 48)
+    if len(pts) > SAMPLES:
+        pts = resample(pts, SAMPLES)
 
     p0, p3 = pts[0], pts[-1]
     m = len(pts)
@@ -383,23 +397,24 @@ def fit(path: Sequence[Point]) -> Cubic:
 
     # Three Newton reparameterisation passes.
     for _ in range(3):
+        # The curve as a polynomial, written out: this is the innermost loop.
+        (x0, y0), (x1, y1), (x2, y2), (x3, y3) = p0, c1, c2, p3
+        ax, bx, cx = x3 - 3 * x2 + 3 * x1 - x0, 3 * (x2 - 2 * x1 + x0), 3 * (x1 - x0)
+        ay, by, cy = y3 - 3 * y2 + 3 * y1 - y0, 3 * (y2 - 2 * y1 + y0), 3 * (y1 - y0)
         for i in range(1, m - 1):
             t = ts[i]
             px, py = pts[i]
-            bx, by = cubic.at(t)
-            qx, qy = bx - px, by - py
-            dx, dy = cubic._deriv(t)
-            d2x, d2y = cubic._deriv2(t)
-            num = qx * dx + qy * dy
-            den = dx * dx + dy * dy + qx * d2x + qy * d2y
+            qx = ((ax * t + bx) * t + cx) * t + x0 - px
+            qy = ((ay * t + by) * t + cy) * t + y0 - py
+            dx = (3 * ax * t + 2 * bx) * t + cx
+            dy = (3 * ay * t + 2 * by) * t + cy
+            den = dx * dx + dy * dy + qx * (6 * ax * t + 2 * bx) + qy * (6 * ay * t + 2 * by)
             if den > 1e-12:
-                nt = t - num / den
-                if nt < 0.0:
-                    nt = 0.0
-                elif nt > 1.0:
-                    nt = 1.0
-                nx, ny = cubic.at(nt)
-                if (nx - px) ** 2 + (ny - py) ** 2 < qx * qx + qy * qy:
+                nt = t - (qx * dx + qy * dy) / den
+                nt = 0.0 if nt < 0.0 else 1.0 if nt > 1.0 else nt
+                nx = ((ax * nt + bx) * nt + cx) * nt + x0 - px
+                ny = ((ay * nt + by) * nt + cy) * nt + y0 - py
+                if nx * nx + ny * ny < qx * qx + qy * qy:
                     ts[i] = nt
         c1, c2 = _solve_controls(pts, ts)
         cubic = Cubic(p0, c1, c2, p3)

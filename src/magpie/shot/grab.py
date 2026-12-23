@@ -136,7 +136,8 @@ def to_surface(img: Image.Image) -> cairo.ImageSurface:
     w, h = img.size
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     surface.flush()
-    raw = img.convert("RGB").convert("RGBA").tobytes("raw", "BGRA")
+    # grim's picture is RGB already; converting it to what it is costs a whole copy.
+    raw = (img if img.mode == "RGB" else img.convert("RGB")).convert("RGBA").tobytes("raw", "BGRA")
     stride = surface.get_stride()
     buf = surface.get_data()
     if stride == w * 4:

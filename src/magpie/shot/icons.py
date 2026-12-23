@@ -136,6 +136,12 @@ def _fill(c: cairo.Context) -> None:
     _round_rect(c, 4.5, 6.5, 15, 11, 3); c.fill()
 
 
+def _more(c: cairo.Context) -> None:
+    for x in (5.5, 12, 18.5):
+        c.new_sub_path(); c.arc(x, 12, 1.7, 0, 2 * math.pi)
+    c.fill()
+
+
 def _round_rect(c: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
     c.new_sub_path()
     c.arc(x + w - r, y + r, r, -math.pi / 2, 0)
@@ -157,7 +163,7 @@ ICONS = {
     "ellipse": _ellipse, "pen": _pen, "highlighter": _highlighter, "text": _text,
     "badge": _badge, "blur": _blur, "pixelate": _pixelate, "redact": _redact,
     "sticker": _emoji, "crop": _crop, "undo": _undo, "redo": _redo, "trash": _trash,
-    "check": _check, "close": _close, "fill": _fill,
+    "check": _check, "close": _close, "fill": _fill, "more": _more,
 }
 NAMES = tuple(ICONS)
 

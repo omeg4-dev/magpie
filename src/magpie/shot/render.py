@@ -1,6 +1,6 @@
 """Painting an edited screenshot — for the window and for the file, by one code path.
 
-The editor shows what `Renderer.paint` draws, and saving calls the very same
+The editor shows what `Renderer.paint_item` draws, and saving calls the very same
 method at scale 1 onto a surface the size of the picture. There is no second
 renderer to drift out of step with the first, which is how "it looked right in
 the editor" turns into a saved file that does not.
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import math
+from dataclasses import dataclass
 
 import cairo
 import gi
@@ -24,10 +25,12 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo  # noqa: E402
 
+from . import shapes
 from .model import (Arrow, Badge, Blur, Ellipse, Highlighter, Item, Line, Pen,  # noqa: E402
+                    extent,
                     Pixelate, Rect, Redact, Sticker, Text, contrast)
 
-__all__ = ["Renderer", "measure_text", "to_pil", "from_pil", "FONT"]
+__all__ = ["Renderer", "painted", "paint_mark", "measure_text", "to_pil", "from_pil", "FONT"]
 
 FONT = "IBM Plex Sans SemiBold"
 
@@ -119,41 +122,22 @@ class Renderer:
         self.height = base.get_height()
         self._pil: Image.Image | None = None
         self._effects: dict[tuple, cairo.ImageSurface] = {}
-        self._view_size: tuple[int, int] | None = None
-        self._view_surface: cairo.ImageSurface | None = None
 
     # -- public -------------------------------------------------------------
 
     def paint(self, ctx: cairo.Context, items, scale: float = 1.0, *,
-              hide: int | None = None, fast: bool = False) -> None:
-        """The picture and everything on it. `scale` is screen pixels per image
-        pixel; `hide` leaves one object out (the one being typed into); `fast`
-        shrinks with cairo's own filter instead of waiting for the good version."""
+              hide: int | None = None) -> None:
+        """The picture and everything on it, at `scale` pixels per image pixel.
+        `hide` leaves one object out."""
         ctx.save()
-        if scale < 1.0 and not fast:
-            # Down-scaling a screenshot on every frame is slow and shimmers, so
-            # it is shrunk once, well, and that is what gets painted.
-            ctx.set_source_surface(self._view(scale), 0, 0)
-            ctx.paint()
-            ctx.scale(scale, scale)
-        else:
-            ctx.scale(scale, scale)
-            ctx.set_source_surface(self.base, 0, 0)
-            ctx.get_source().set_filter(cairo.FILTER_BILINEAR if scale < 1.0
-                                        else cairo.FILTER_NEAREST)
-            ctx.paint()
+        ctx.scale(scale, scale)
+        ctx.set_source_surface(self.base, 0, 0)
+        ctx.get_source().set_filter(cairo.FILTER_GOOD if scale < 1.0 else cairo.FILTER_NEAREST)
+        ctx.paint()
         for item in items:
             if item.id != hide:
-                self._paint_item(ctx, item)
+                self.paint_item(ctx, item)
         ctx.restore()
-
-    def has_view(self, scale: float) -> bool:
-        """Is the well-shrunk copy for this scale already made?"""
-        return self._view_size == (round(self.width * scale), round(self.height * scale))
-
-    def warm_view(self, scale: float) -> None:
-        if scale < 1.0:
-            self._view(scale)
 
     def cropped(self, x: int, y: int, w: int, h: int) -> "Renderer":
         """A new Renderer over just the (x, y, w, h) window of the picture."""
@@ -175,23 +159,60 @@ class Renderer:
         self.paint(cairo.Context(surface), items, 1.0)
         return surface
 
-    def _view(self, scale: float) -> cairo.ImageSurface:
-        key = (round(self.width * scale), round(self.height * scale))
-        if self._view_size != key:
-            if self._pil is None:
-                self._pil = to_pil(self.base).convert("RGB")
-            self._view_surface = from_pil(self._pil.resize(key, Image.LANCZOS))
-            self._view_size = key
-        return self._view_surface
+    # -- blur and pixelate -----------------------------------------------------
+
+    def _source(self) -> Image.Image:
+        if self._pil is None:
+            self._pil = to_pil(self.base).convert("RGB")
+        return self._pil
+
+    def _region(self, item: Blur | Pixelate) -> tuple | None:
+        """What names the pixels of one region effect; None when it covers nothing."""
+        x, y, w, h = item.bounds()
+        left, top = max(0, int(x)), max(0, int(y))
+        right, bottom = min(self.width, math.ceil(x + w)), min(self.height, math.ceil(y + h))
+        if right - left < 1 or bottom - top < 1:
+            return None
+        return (item.kind, left, top, right, bottom, round(item.strength, 1))
+
+    def effect_ready(self, item: Blur | Pixelate) -> bool:
+        key = self._region(item)
+        return key is None or key in self._effects
+
+    def make_effect(self, item: Blur | Pixelate) -> cairo.ImageSurface | None:
+        """The exact pixels, from the untouched original. Tens of ms for a big region,
+        so the editor calls it on a worker; saving always goes through here."""
+        key = self._region(item)
+        if key is None:
+            return None
+        surface = self._effects.get(key)
+        if surface is None:
+            surface = from_pil(_effect(self._source(), item.kind, item.strength, key[1:5]))
+            if len(self._effects) > 64:
+                self._effects.pop(next(iter(self._effects)), None)
+            self._effects[key] = surface
+        return surface
+
+    def rough(self, kind: str, strength: float) -> tuple[cairo.ImageSurface, float]:
+        """The whole picture, roughly blurred or in blocks, small; and how many image
+        pixels one of its pixels stands for. Only ever a preview while dragging."""
+        if kind == "blur":
+            step = 4 if strength >= 4 else 1
+            small = self._source().reduce(step)
+            return from_pil(small.filter(ImageFilter.GaussianBlur(strength / step))), step
+        block = max(2, int(strength))
+        return from_pil(self._source().reduce(block)), block
 
     # -- items --------------------------------------------------------------
 
-    def _paint_item(self, ctx: cairo.Context, item: Item) -> None:
+    def paint_item(self, ctx: cairo.Context, item: Item) -> None:
         ctx.save()
         try:
-            if isinstance(item, (Arrow, Line)):
-                self._linear(ctx, item)
-            elif isinstance(item, (Rect, Ellipse)):
+            if isinstance(item, (Arrow, Ellipse)):
+                paint_mark(ctx, item)
+            elif isinstance(item, Line):
+                self._line(ctx, item)
+            elif isinstance(item, Rect):
                 self._box(ctx, item)
             elif isinstance(item, Highlighter):
                 self._stroke(ctx, item, item.width * item.SCALE, HIGHLIGHT_ALPHA,
@@ -214,53 +235,22 @@ class Renderer:
         finally:
             ctx.restore()
 
-    def _linear(self, ctx: cairo.Context, item: Arrow | Line) -> None:
-        (x0, y0), (x1, y1) = item.p0, item.p1
+    def _line(self, ctx: cairo.Context, item: Line) -> None:
         ctx.set_source_rgba(*item.color)
         ctx.set_line_width(item.width)
         ctx.set_line_cap(cairo.LINE_CAP_ROUND)
-        ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-        if isinstance(item, Line) or item.length() < 1:
-            ctx.move_to(x0, y0)
-            ctx.line_to(x1, y1)
-            ctx.stroke()
-            return
-
-        length = item.length()
-        angle = math.atan2(y1 - y0, x1 - x0)
-        head = min(max(item.width * 4.2, 16.0), length * 0.6)
-        spread = math.radians(26)
-        # The shaft stops inside the head, so its round cap never pokes out of
-        # the point.
-        inset = head * 0.7
-        ctx.move_to(x0, y0)
-        ctx.line_to(x1 - inset * math.cos(angle), y1 - inset * math.sin(angle))
-        ctx.stroke()
-        ctx.move_to(x1, y1)
-        for side in (-1, 1):
-            ctx.line_to(x1 - head * math.cos(angle + side * spread),
-                        y1 - head * math.sin(angle + side * spread))
-        ctx.close_path()
-        ctx.fill_preserve()
-        ctx.set_line_width(item.width * 0.5)
+        ctx.move_to(*item.p0)
+        ctx.line_to(*item.p1)
         ctx.stroke()
 
-    def _box(self, ctx: cairo.Context, item: Rect | Ellipse) -> None:
+    def _box(self, ctx: cairo.Context, item: Rect) -> None:
         x, y, w, h = item.bounds()
         if w < 1 and h < 1:
             return
         ctx.set_source_rgba(*item.color)
         ctx.set_line_width(item.width)
         ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-        if isinstance(item, Ellipse):
-            ctx.save()
-            ctx.translate(x + w / 2, y + h / 2)
-            ctx.scale(max(w / 2, 0.5), max(h / 2, 0.5))
-            ctx.arc(0, 0, 1, 0, 2 * math.pi)
-            ctx.restore()
-        else:
-            radius = min(item.width * 1.2, w / 2, h / 2)
-            _rounded(ctx, x, y, w, h, radius)
+        _rounded(ctx, x, y, w, h, min(item.width * 1.2, w / 2, h / 2))
         if item.fill:
             ctx.fill()
         else:
@@ -323,21 +313,10 @@ class Renderer:
         PangoCairo.show_layout(ctx, layout)
 
     def _effect_region(self, ctx: cairo.Context, item: Blur | Pixelate) -> None:
-        x, y, w, h = item.bounds()
-        left, top = max(0, int(x)), max(0, int(y))
-        right, bottom = min(self.width, math.ceil(x + w)), min(self.height, math.ceil(y + h))
-        if right - left < 1 or bottom - top < 1:
-            return
-        key = (item.kind, left, top, right, bottom, round(item.strength, 1))
-        surface = self._effects.get(key)
+        surface = self.make_effect(item)
         if surface is None:
-            if self._pil is None:
-                self._pil = to_pil(self.base).convert("RGB")
-            surface = from_pil(_effect(self._pil, item.kind, item.strength,
-                                       (left, top, right, bottom)))
-            if len(self._effects) > 64:
-                self._effects.pop(next(iter(self._effects)))
-            self._effects[key] = surface
+            return
+        _, left, top, right, bottom, _ = self._region(item)
         ctx.set_source_surface(surface, left, top)
         ctx.rectangle(left, top, right - left, bottom - top)
         ctx.fill()
@@ -352,6 +331,159 @@ class Renderer:
         ctx.set_source_surface(surface, 0, 0)
         ctx.get_source().set_filter(cairo.FILTER_BEST)
         ctx.paint()
+
+
+# -- arrows and rings ---------------------------------------------------------
+#
+# Both come as outlines from shapes.py and are dressed here, one style per
+# function. All shading is derived from the one colour that was picked, so a blue
+# swoosh is as much a swoosh as the red one.
+
+def _mix(color, other, amount: float) -> tuple[float, float, float]:
+    return tuple(a + (b - a) * amount for a, b in zip(color[:3], other))
+
+
+def _luma(color) -> float:
+    return 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]
+
+
+def _dress(item: Arrow | Ellipse) -> tuple[float, float]:
+    """(width of the pale edge, shadow offset) of a mark, in image pixels."""
+    t, unit = item.shape().width, item.unit
+    if item.style == "swoosh":
+        return max(1.3 * unit, 0.045 * t), max(1.6 * unit, 0.085 * t)
+    if item.style == "outline":
+        return max(2.2 * unit, 0.13 * t), max(2.0 * unit, 0.12 * t)
+    return 0.0, 0.0
+
+
+@dataclass(frozen=True)
+class Layer:
+    """One coat of paint on an arrow or a ring: its outline, grown and moved a little."""
+
+    paint: tuple                    # r, g, b, a; or (y0, y1, ((at, r, g, b), ...)), top to bottom
+    grow: float = 0.0
+    dx: float = 0.0
+    dy: float = 0.0
+
+
+def layers(item: Arrow | Ellipse) -> list[Layer]:
+    """What a style looks like, bottom coat first. The file and the live preview are
+    both painted from this list."""
+    shape, body = item.shape(), item.color[:3]
+    luma = _luma(body)
+    edge, drop = _dress(item)
+    if item.style == "swoosh":
+        ys = [y for polygon in shape.outline for _x, y in polygon] or [0.0]
+        if luma < 0.06:             # nothing is darker than black: light it from below
+            stops = ((0.0, *body), (1.0, *_mix(body, (1, 1, 1), 0.3)))
+        else:
+            stops = ((0.0, *_mix(body, (0, 0, 0), 0.34)), (0.55, *_mix(body, (0, 0, 0), 0.16)),
+                     (1.0, *_mix(body, (1, 1, 1), 0.04)))
+        return [Layer((0, 0, 0, 0.55), edge, drop, drop),
+                Layer((1, 0.985, 0.93, 1) if luma < 0.8 else (0.25, 0.25, 0.27, 1), edge),
+                Layer((min(ys), max(ys) + 0.01, stops))]
+    if item.style == "outline":
+        # A soft shadow out of three see-through coats; a real blur would cost more
+        # than the rest of the arrow.
+        return [Layer((0, 0, 0, alpha), edge + 0.42 * drop * i, 0, drop)
+                for i, alpha in ((3, 0.09), (2, 0.12), (1, 0.16))] + [
+                Layer((1, 1, 1, 1) if luma < 0.85 else (0.1, 0.1, 0.11, 1), edge),
+                Layer((*body, 1))]
+    if item.style == "puffy":
+        # A balloon: each coat a little thinner and a little further up and to the
+        # left, from the dark lower edge to the highlight.
+        r = shape.round or shape.width * 0.18
+        dark = _mix(body, (0, 0, 0), 0.42) if luma > 0.02 else (0, 0, 0)
+        light = _mix(body, (1, 1, 1), 0.62)
+        return [Layer((*colour, 1), r * (1 - inset), -0.6 * shift * r, -shift * r)
+                for colour, inset, shift in (
+                    (dark, 0, 0),
+                    (_mix(dark, body, 0.4), 0.2, 0.16),
+                    (_mix(dark, body, 0.8), 0.42, 0.33),
+                    (_mix(body, light, 0.5), 0.6, 0.52),
+                    (light, 0.72, 0.6),
+                    (_mix(body, light, 0.18), 0.86, 0.42),
+                    (body, 0.95, 0.24))]
+    return [Layer(tuple(item.color))]
+
+
+def coat(item: Arrow | Ellipse):
+    """A function `(ctx, layer)` that fills one layer in whatever colour is set.
+
+    Edges and shadows are fills of a grown outline, never strokes: cairo strokes a
+    long arrow several times slower than it fills one."""
+    shape = item.shape()
+    filled = isinstance(item, Ellipse) and item.fill
+    if shape.strokes:
+        def stroke(ctx: cairo.Context, _layer: Layer) -> None:
+            ctx.set_line_width(shape.width)
+            ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+            ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+            for line in shape.strokes:
+                ctx.new_path()
+                for x, y in line:
+                    ctx.line_to(x, y)
+                if filled:
+                    ctx.fill_preserve()
+                ctx.stroke()
+        return stroke
+
+    outline = shape.outline[:1] if filled else shape.outline     # the hole makes the ring
+    if item.style == "plain":
+        spokes = [[(x, y, 0.0, 0.0) for x, y in polygon] for polygon in outline]
+    else:
+        spokes = [shapes.spread(polygon, item.style == "puffy") for polygon in outline]
+        if len(spokes) == 2:        # out of the body is into the middle here
+            spokes[1] = [(x, y, -dx, -dy) for x, y, dx, dy in spokes[1]]
+
+    def fill(ctx: cairo.Context, layer: Layer) -> None:
+        grow, dx, dy = layer.grow, layer.dx, layer.dy
+        ctx.new_path()
+        ctx.set_fill_rule(cairo.FILL_RULE_WINDING)
+        line_to = ctx.line_to
+        for polygon in spokes:
+            ctx.new_sub_path()
+            for x, y, mx, my in polygon:
+                line_to(x + mx * grow + dx, y + my * grow + dy)
+            ctx.close_path()
+        ctx.fill()
+    return fill
+
+
+def paint_mark(ctx: cairo.Context, item: Arrow | Ellipse) -> None:
+    fill = coat(item)
+    for layer in layers(item):
+        if len(layer.paint) == 3:
+            y0, y1, stops = layer.paint
+            shade = cairo.LinearGradient(0, y0, 0, y1)
+            for stop in stops:
+                shade.add_color_stop_rgb(*stop)
+            ctx.set_source(shade)
+        else:
+            ctx.set_source_rgba(*layer.paint)
+        fill(ctx, layer)
+
+
+def painted(item: Item) -> tuple[float, float, float, float]:
+    """The box a mark leaves paint in, edges and shadows included (bounds() is the
+    box you would click on)."""
+    x, y, w, h = item.bounds()
+    pad = 0.0
+    if isinstance(item, (Arrow, Ellipse)):
+        # Not bounds(): a ring's runs along the middle of its line, and a marker's
+        # hand overshoots it.
+        x, y, w, h = extent(item.shape(), (item.p0, item.p1))
+        edge, drop = _dress(item)
+        # A mitred edge reaches past the point by its limit; the shadow goes on from there.
+        pad = edge * 4.5 + drop * 2.4
+    elif isinstance(item, (Rect, Line)):
+        pad = item.width
+    elif isinstance(item, Text):
+        pad = max(2.0, item.size / 7) + item.size * 0.3
+    elif isinstance(item, Badge):
+        pad = max(1.5, item.radius * 0.12)
+    return (x - pad - 1, y - pad - 1, w + 2 * pad + 2, h + 2 * pad + 2)
 
 
 def _rounded(ctx: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:

@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from magpie.shot.model import (Arrow, Badge, Doc, Ellipse, Highlighter, Pen, Rect,
                                Redact, Sticker, Text, contrast, rgba)
 
@@ -78,7 +80,7 @@ def test_translate_moves_everything():
         before = i.bounds()
         i.translate(10, 20)
         after = i.bounds()
-        assert (after[0] - before[0], after[1] - before[1]) == (10, 20), i.kind
+        assert (after[0] - before[0], after[1] - before[1]) == pytest.approx((10, 20)), i.kind
 
 
 def test_pen_hit_and_single_point():

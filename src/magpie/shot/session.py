@@ -117,9 +117,7 @@ class Session:
 
     def _on_region(self, index: int, box: tuple[int, int, int, int]) -> None:
         mon, image, _surface = self.shots[index]
-        crop = image.crop(box)
-        self._hide_overlays()
-        self._edit(grab.to_surface(crop), mon)
+        self._hand_over(grab.to_surface(image.crop(box)), mon)
 
     def _on_whole(self, index: int) -> None:
         # Enter with nothing selected: the screen the pointer is on.
@@ -128,8 +126,17 @@ class Session:
             if overlay is not None and overlay.pointer is not None:
                 index = i
         mon, image, surface = self.shots[index]
-        self._hide_overlays()
-        self._edit(surface, mon)
+        self._hand_over(surface, mon)
+
+    def _hand_over(self, surface, mon) -> None:
+        """From the overlay to the editor with no gap: the overlays stay until the
+        editor has painted, and the editor starts on the same frozen screen."""
+        texture = None
+        for name, overlay in self.overlays.items():
+            if name == mon.name:
+                texture = overlay.texture
+            overlay.freeze()
+        self._edit(surface, mon, backdrop=texture, on_shown=self._hide_overlays)
 
     def _abandon(self) -> None:
         self._hide_overlays()
@@ -148,22 +155,23 @@ class Session:
             return
         self._edit(grab.to_surface(image), mon)
 
-    def _edit(self, surface, mon: grab.Monitor) -> None:
+    def _edit(self, surface, mon: grab.Monitor, **handover) -> None:
         try:
-            self._open_editor(surface, mon)
+            self._open_editor(surface, mon, **handover)
         except Exception as error:
+            self._hide_overlays()
             self.state = "idle"
             traceback.print_exc()
             _notify_error("Screenshot failed", str(error))
 
-    def _open_editor(self, surface, mon: grab.Monitor) -> None:
+    def _open_editor(self, surface, mon: grab.Monitor, **handover) -> None:
         gdk = self._gdk_monitor(mon.name) or self._gdk_monitors()[0]
         config = load()
         path, fell_back = output.target_path(datetime.now(), root=config.shots_root,
                                              fallback=config.shots_fallback)
         where = f"saves to {path.parent.name}" + ("  (drive missing: Pictures)" if fell_back else "")
         self.state = "editor"
-        self._editor().open(surface, gdk, mon.pixel_width / max(1, mon.width), where)
+        self._editor().open(surface, gdk, mon.pixel_width / max(1, mon.width), where, **handover)
 
     def _editor(self):
         if self.editor is None:

@@ -26,6 +26,8 @@ class Viewport:
         max_zoom: float = 32.0,
         device_ratio: float = 1.0,
         margin: float = 0.0,
+        head: float = 0.0,
+        foot: float = 0.0,
     ) -> None:
         self.image_w = int(image_w)
         self.image_h = int(image_h)
@@ -34,6 +36,8 @@ class Viewport:
         self.max_zoom = float(max_zoom)
         self.device_ratio = float(device_ratio)
         self.margin = float(margin)
+        #: Kept free above and below a picture that fits (the options float below it).
+        self.head, self.foot = float(head), float(foot)
         self.scale = 1.0
         self.ox = 0.0
         self.oy = 0.0
@@ -43,7 +47,7 @@ class Viewport:
     def fit(self) -> float:
         """Scale that makes the whole image fit with margin."""
         vw = max(1.0, self.view_w)
-        vh = max(1.0, self.view_h)
+        vh = max(1.0, self.view_h - self.head - self.foot)
         iw = max(1.0, float(self.image_w))
         ih = max(1.0, float(self.image_h))
         if self.margin:
@@ -86,10 +90,11 @@ class Viewport:
         else:
             self.ox = max(vw - sw, min(0.0, self.ox))
 
-        if sh <= vh:
-            self.oy = (vh - sh) / 2.0
+        free = vh - self.head - self.foot
+        if sh <= free:
+            self.oy = self.head + (free - sh) / 2.0
         else:
-            self.oy = max(vh - sh, min(0.0, self.oy))
+            self.oy = max(vh - self.foot - sh, min(self.head, self.oy))
 
     def reset(self, scale: float | None = None) -> None:
         """Reset scale (None => fit), centre the image, and clamp."""

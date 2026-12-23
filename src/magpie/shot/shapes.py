@@ -20,6 +20,7 @@ __all__ = [
     "arrow",
     "ring_width",
     "ring",
+    "spread",
 ]
 
 STYLES = ("swoosh", "outline", "puffy", "marker", "plain")
@@ -314,14 +315,19 @@ def arrow(curve: Cubic, style: str, size: float = 1.0, unit: float = 1.0) -> Sha
     u_scale = unit if unit > 0.0 else 1.0
 
     # Build arc-length table for accurate walking along the cubic.
-    m_table = 64
+    m_table = 40
     ts_table = [i / m_table for i in range(m_table + 1)]
     pts_table = curve.flatten(m_table)
     cum_s = [0.0]
-    total_len = 0.0
-    for i in range(1, len(pts_table)):
-        total_len += math.hypot(pts_table[i][0] - pts_table[i - 1][0], pts_table[i][1] - pts_table[i - 1][1])
+    total_len = bend = 0.0
+    px, py = pts_table[0]
+    ex = ey = 0.0
+    for qx, qy in pts_table[1:]:
+        fx, fy = qx - px, qy - py
+        total_len += math.hypot(fx, fy)
         cum_s.append(total_len)
+        bend += abs(math.atan2(ex * fy - ey * fx, ex * fx + ey * fy))
+        px, py, ex, ey = qx, qy, fx, fy
 
     if total_len <= 1e-9:
         return Shape(outline=(), strokes=(), width=0.0, round=0.0)
@@ -357,7 +363,9 @@ def arrow(curve: Cubic, style: str, size: float = 1.0, unit: float = 1.0) -> Sha
     axis = _norm(raw_tip[0] - neck_pt[0], raw_tip[1] - neck_pt[1], fallback=curve.tangent(1.0))
     n_axis = (-axis[1], axis[0])
 
-    n_body = max(24, min(64, round((total_len / u_scale) / 8.0)))
+    # As many pieces as the bend needs to stay within a fifth of a pixel of the curve:
+    # every point is paid for again in each layer, on every pointer move.
+    n_body = max(16, min(64, math.ceil(math.sqrt(total_len / u_scale * bend / (8 * 0.2)))))
 
     if style == "marker":
         body_pts = [curve.p0]
@@ -418,8 +426,10 @@ def arrow(curve: Cubic, style: str, size: float = 1.0, unit: float = 1.0) -> Sha
         elif kappa < -1e-9:
             raw_neg[i] = min(raw_neg[i], 0.9 / (-kappa))
 
-    lim_pos = _smooth_limits(raw_pos, ss)
-    lim_neg = _smooth_limits(raw_neg, ss)
+    # Most arrows are nowhere near that limit, and then the sides cannot fold either.
+    capped_pos, capped_neg = raw_pos != hws, raw_neg != hws
+    lim_pos = _smooth_limits(raw_pos, ss) if capped_pos else hws
+    lim_neg = _smooth_limits(raw_neg, ss) if capped_neg else hws
 
     side_pos: list[Point] = []
     side_neg: list[Point] = []
@@ -429,8 +439,10 @@ def arrow(curve: Cubic, style: str, size: float = 1.0, unit: float = 1.0) -> Sha
         side_pos.append((px + lim_pos[i] * nx, py + lim_pos[i] * ny))
         side_neg.append((px - lim_neg[i] * nx, py - lim_neg[i] * ny))
 
-    side_pos = _decross_polyline(side_pos)
-    side_neg = _decross_polyline(side_neg)
+    if capped_pos:
+        side_pos = _decross_polyline(side_pos)
+    if capped_neg:
+        side_neg = _decross_polyline(side_neg)
 
     # Head geometry.
     barb_c = (neck_pt[0] - sweep_len * axis[0], neck_pt[1] - sweep_len * axis[1])
@@ -444,7 +456,7 @@ def arrow(curve: Cubic, style: str, size: float = 1.0, unit: float = 1.0) -> Sha
         rear_pos = []
         rear_neg = []
 
-    n_front = 10 if spec.edge_bow > 0.0 else 1
+    n_front = 6 if spec.edge_bow > 0.0 else 1
     front_pos = _quad_edge(barb_pos, tip, spec.edge_bow, neck_pt, n_front)
     front_neg = _quad_edge(tip, barb_neg, spec.edge_bow, neck_pt, n_front)
 
@@ -507,6 +519,7 @@ def ring_width(w: float, h: float, style: str, size: float = 1.0, unit: float = 
 def ring(x: float, y: float, w: float, h: float, style: str, size: float = 1.0, unit: float = 1.0) -> Shape:
     """Build the outline polygons (or marker stroke) for a ring centred on the box."""
     _get_spec(style)
+    u = unit if unit > 0.0 else 1.0
     aw, ah = abs(w), abs(h)
     cx = x + 0.5 * w
     cy = y + 0.5 * h
@@ -516,7 +529,7 @@ def ring(x: float, y: float, w: float, h: float, style: str, size: float = 1.0, 
 
     if style == "marker":
         # Starts around -110 deg (just left of top), runs 385 deg clockwise.
-        n_pts = 96
+        n_pts = max(96, min(240, round(2.2 * math.sqrt(max(rx, ry) / u) * 3)))
         start_deg = -110.0
         sweep_deg = 385.0
         pts: list[Point] = []
@@ -531,7 +544,8 @@ def ring(x: float, y: float, w: float, h: float, style: str, size: float = 1.0, 
             pts.append((px, py))
         return Shape(outline=(), strokes=(tuple(pts),), width=rw, round=0.0)
 
-    n_seg = 72
+    # Enough corners that no side is further than a tenth of a pixel from the curve.
+    n_seg = max(48, min(240, math.ceil(math.pi / math.sqrt(0.2 * u / max(u, rx, ry)))))
     round_r = 0.25 * rw if style == "puffy" else 0.0
     inset = round_r
     outer: list[Point] = []
@@ -567,3 +581,53 @@ def ring(x: float, y: float, w: float, h: float, style: str, size: float = 1.0, 
             inner.append((cx + irx * math.cos(theta), cy + iry * math.sin(theta)))
 
     return Shape(outline=(tuple(outer), tuple(inner)), strokes=(), width=rw, round=round_r)
+
+
+# -- growing an outline -----------------------------------------------------
+
+
+def spread(polygon: tuple[Point, ...], round_corners: bool = False,
+           limit: float = 4.5) -> list[tuple[float, float, float, float]]:
+    """The outline as (x, y, dx, dy): moved by d along (dx, dy) it is grown by d.
+
+    Edges, shadows and highlights are all the same outline a bit bigger. Working the
+    directions out once and filling is several times cheaper than letting cairo
+    stroke round the shape for every layer. Corners come out as points up to `limit`
+    (or as arcs); at an inward corner the path runs through the corner itself, so a
+    non-zero fill has no holes there. An outline has its body on the same side all
+    the way round, and a ring's hole runs the other way, so it grows inwards.
+    """
+    n = len(polygon)
+    if n < 3:
+        return []
+    side = 1.0 if _signed_area(list(polygon)) > 0 else -1.0
+    normals: list[Point] = []
+    ax, ay = polygon[-1]
+    for x, y in polygon:                    # normals[i] belongs to the edge ending at i
+        ex, ey = x - ax, y - ay
+        size = math.hypot(ex, ey) or 1.0
+        normals.append((side * ey / size, -side * ex / size))
+        ax, ay = x, y
+    out: list[tuple[float, float, float, float]] = []
+    for i, (x, y) in enumerate(polygon):
+        (ux, uy), (vx, vy) = normals[i], normals[(i + 1) % n]
+        dot = ux * vx + uy * vy
+        if dot > 0.94:                      # a curve's next step, under 20 degrees
+            f = 1.0 / (1.0 + dot)
+            out.append((x, y, (ux + vx) * f, (uy + vy) * f))
+            continue
+        turn = side * (ux * vy - uy * vx)
+        if turn < 0:
+            out += ((x, y, ux, uy), (x, y, 0.0, 0.0), (x, y, vx, vy))
+        elif round_corners:
+            angle = math.atan2(ux * vy - uy * vx, dot)
+            steps = max(2, math.ceil(abs(angle) / 0.35))
+            for k in range(steps + 1):
+                c, s = math.cos(angle * k / steps), math.sin(angle * k / steps)
+                out.append((x, y, ux * c - uy * s, ux * s + uy * c))
+        elif 2.0 / max(1e-9, 1.0 + dot) <= limit * limit:
+            f = 1.0 / (1.0 + dot)
+            out.append((x, y, (ux + vx) * f, (uy + vy) * f))
+        else:
+            out += ((x, y, ux, uy), (x, y, vx, vy))
+    return out

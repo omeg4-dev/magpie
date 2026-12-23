@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import ClassVar, Iterator
 
+from . import curve, shapes
+
 __all__ = [
     "Tool", "Item", "Arrow", "Line", "Rect", "Ellipse", "Pen", "Highlighter",
     "Text", "Badge", "Blur", "Pixelate", "Redact", "Sticker", "Doc",
@@ -32,9 +34,13 @@ Rect4 = tuple[float, float, float, float]  # x, y, w, h
 #: Annotation colours have to read against *any* screenshot, so this is a fixed
 #: high-contrast set and deliberately not the wallpaper palette.
 PALETTE: tuple[str, ...] = (
-    "#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6",
+    "#f50d0d", "#ff9500", "#ffd60a", "#34c759", "#32ade6",
     "#0a84ff", "#bf5af2", "#ffffff", "#000000",
 )
+
+
+#: The default colour of everything: the red of a thumbnail from 2014.
+RED: Color = (245 / 255, 13 / 255, 13 / 255, 1.0)
 
 
 def rgba(value: str, alpha: float = 1.0) -> Color:
@@ -79,6 +85,36 @@ def _segment_distance(px: float, py: float, ax: float, ay: float,
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
+def _points(shape: shapes.Shape) -> Iterator[tuple[float, float]]:
+    for line in (*shape.outline, *shape.strokes):
+        yield from line
+
+
+def extent(shape: shapes.Shape, extra=()) -> Rect4:
+    """The box round a shape, pen included."""
+    points = [*_points(shape), *extra]
+    if not points:
+        return (0.0, 0.0, 0.0, 0.0)
+    pad = shape.width / 2 if shape.strokes else shape.round
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return (min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + 2 * pad, max(ys) - min(ys) + 2 * pad)
+
+
+def _touches(shape: shapes.Shape, x: float, y: float, tol: float) -> bool:
+    """Is the point inside the shape, or within `tol` of its edge?"""
+    for polygon in shape.outline:
+        inside = False
+        for (ax, ay), (bx, by) in zip(polygon, (*polygon[1:], polygon[0])):
+            if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
+                inside = not inside
+            if _segment_distance(x, y, ax, ay, bx, by) <= tol + shape.round:
+                return True
+        if inside:
+            return True
+    return any(_segment_distance(x, y, *a, *b) <= tol + shape.width / 2
+               for line in shape.strokes for a, b in zip(line, line[1:]))
+
+
 def _normal(a: float, b: float) -> tuple[float, float]:
     return (a, b) if a <= b else (b, a)
 
@@ -90,6 +126,8 @@ class Item:
     kind: ClassVar[str] = "item"
     #: Whether Esc/Enter in the text box and the like apply; only Text is editable.
     editable: ClassVar[bool] = False
+    #: Whether a selected object is shown with a box round it, or only its handles.
+    framed: ClassVar[bool] = True
 
     id: int = field(default=0, kw_only=True)
 
@@ -112,6 +150,21 @@ class Item:
     def scaled(self, f: float) -> None:  # pragma: no cover
         raise NotImplementedError
 
+    def look(self) -> tuple:
+        """Everything that decides how this is painted. Two equal looks are the same
+        pixels, which is how the canvas knows what it does not have to paint again."""
+        out: list = [self.kind]
+        for name, value in vars(self).items():
+            if name.startswith("_"):
+                continue            # something remembered, not something said
+            if isinstance(value, list):
+                value = (len(value), *value[:1], *value[-1:])
+            out.append(id(value) if name == "surface" else value)
+        return tuple(out)
+
+    def copy(self) -> "Item":
+        return copy.deepcopy(self)
+
 
 @dataclass(eq=False)
 class _TwoPoint(Item):
@@ -119,7 +172,7 @@ class _TwoPoint(Item):
 
     p0: tuple[float, float] = (0.0, 0.0)
     p1: tuple[float, float] = (0.0, 0.0)
-    color: Color = (1.0, 0.23, 0.19, 1.0)
+    color: Color = RED
     width: float = 4.0
 
     def bounds(self) -> Rect4:
@@ -142,7 +195,9 @@ class _TwoPoint(Item):
 
 @dataclass(eq=False)
 class _Linear(_TwoPoint):
-    """A line from one point to another: arrow and plain line."""
+    """A line from one point to another."""
+
+    framed: ClassVar[bool] = False
 
     def hit(self, x: float, y: float, tol: float = 6.0) -> bool:
         return _segment_distance(x, y, *self.p0, *self.p1) <= tol + self.width / 2
@@ -168,8 +223,72 @@ def _snap(origin: tuple[float, float], point: tuple[float, float]) -> tuple[floa
 
 
 @dataclass(eq=False)
-class Arrow(_Linear):
+class Arrow(_TwoPoint):
+    """A curve from tail to tip. How fat it is follows from how long it is, times
+    `size` (the four size buttons); `unit` is how much an upscale has magnified the
+    picture, so that the limits on the thickness grow with it."""
+
     kind: ClassVar[str] = "arrow"
+    framed: ClassVar[bool] = False
+
+    #: The two control points; None is a straight arrow.
+    c1: tuple[float, float] | None = None
+    c2: tuple[float, float] | None = None
+    style: str = shapes.STYLES[0]
+    size: float = 1.0
+    unit: float = 1.0
+
+    @property
+    def curve(self) -> curve.Cubic:
+        if self.c1 is None or self.c2 is None:
+            return curve.line(self.p0, self.p1)
+        return curve.Cubic(self.p0, self.c1, self.c2, self.p1)
+
+    @curve.setter
+    def curve(self, value: curve.Cubic) -> None:
+        self.p0, self.c1, self.c2, self.p1 = value.p0, value.c1, value.c2, value.p3
+
+    def shape(self) -> shapes.Shape:
+        """The outline to paint and to click on, kept until the arrow changes."""
+        key = (self.p0, self.c1, self.c2, self.p1, self.style, self.size, self.unit)
+        kept = self.__dict__.get("_shape")
+        if kept is None or kept[0] != key:
+            kept = self.__dict__["_shape"] = (key, shapes.arrow(self.curve, self.style,
+                                                                self.size, self.unit))
+        return kept[1]
+
+    def bounds(self) -> Rect4:
+        return extent(self.shape(), (self.p0, self.p1))
+
+    def hit(self, x: float, y: float, tol: float = 6.0) -> bool:
+        return _touches(self.shape(), x, y, tol)
+
+    def translate(self, dx: float, dy: float) -> None:
+        self.curve = self.curve.moved(dx, dy)
+
+    def scaled(self, f: float) -> None:
+        self.curve = self.curve.scaled(f)
+        self.unit *= f
+        self.width *= f
+
+    def handles(self) -> dict[str, tuple[float, float]]:
+        return {"p0": self.p0, "p1": self.p1, "mid": self.curve.at(0.5)}
+
+    def drag_handle(self, name: str, x: float, y: float, *, keep_ratio: bool = False) -> None:
+        if name == "mid":
+            self.curve = curve.bend_to(self.curve, x, y)
+        elif name == "p0":
+            self.curve = curve.move_end(self.curve, "p0", *(_snap(self.p1, (x, y)) if keep_ratio else (x, y)))
+        elif name == "p1":
+            self.curve = curve.move_end(self.curve, "p3", *(_snap(self.p0, (x, y)) if keep_ratio else (x, y)))
+
+    def follow(self, path: list[tuple[float, float]], *, straight: bool = False) -> None:
+        """Become the clean version of what the hand drew. `straight` is Shift: a
+        straight arrow in the nearest of the eight directions."""
+        if straight:
+            self.curve = curve.line(path[0], _snap(path[0], path[-1]))
+        else:
+            self.curve = curve.fit(path)
 
 
 @dataclass(eq=False)
@@ -218,24 +337,42 @@ class Rect(_Box):
 
 @dataclass(eq=False)
 class Ellipse(_Box):
+    """A ring. Like the arrow it gets its thickness from its own size."""
+
     kind: ClassVar[str] = "ellipse"
+
+    style: str = shapes.STYLES[0]
+    size: float = 1.0
+    unit: float = 1.0
+
+    @property
+    def thickness(self) -> float:
+        _, _, w, h = self.bounds()
+        return shapes.ring_width(w, h, self.style, self.size, self.unit)
+
+    def shape(self) -> shapes.Shape:
+        key = (self.p0, self.p1, self.style, self.size, self.unit)
+        kept = self.__dict__.get("_shape")
+        if kept is None or kept[0] != key:
+            kept = self.__dict__["_shape"] = (key, shapes.ring(*self.bounds(), self.style,
+                                                               self.size, self.unit))
+        return kept[1]
+
+    def scaled(self, f: float) -> None:
+        super().scaled(f)
+        self.unit *= f
 
     def hit(self, x: float, y: float, tol: float = 6.0) -> bool:
         bx, by, bw, bh = self.bounds()
-        rx, ry = bw / 2 + tol + self.width / 2, bh / 2 + tol + self.width / 2
-        if rx <= 0 or ry <= 0:
+        reach = tol + self.thickness / 2
+        rx, ry = bw / 2 + reach, bh / 2 + reach
+        cx, cy = bx + bw / 2, by + bh / 2
+        if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 > 1:
             return False
-        nx, ny = (x - (bx + bw / 2)) / rx, (y - (by + bh / 2)) / ry
-        distance = nx * nx + ny * ny
-        if distance > 1:
-            return False
-        if self.fill:
+        irx, iry = bw / 2 - reach, bh / 2 - reach
+        if self.fill or irx <= 0 or iry <= 0:
             return True
-        irx, iry = bw / 2 - tol - self.width / 2, bh / 2 - tol - self.width / 2
-        if irx <= 0 or iry <= 0:
-            return True
-        inner = ((x - (bx + bw / 2)) / irx) ** 2 + ((y - (by + bh / 2)) / iry) ** 2
-        return inner >= 1
+        return ((x - cx) / irx) ** 2 + ((y - cy) / iry) ** 2 >= 1
 
 
 @dataclass(eq=False)
@@ -243,7 +380,7 @@ class _Stroke(Item):
     """Freehand: a list of points the pointer went through."""
 
     points: list[tuple[float, float]] = field(default_factory=list)
-    color: Color = (1.0, 0.23, 0.19, 1.0)
+    color: Color = RED
     width: float = 4.0
 
     def bounds(self) -> Rect4:
@@ -298,7 +435,7 @@ class Text(Item):
     x: float = 0.0
     y: float = 0.0
     text: str = ""
-    color: Color = (1.0, 0.23, 0.19, 1.0)
+    color: Color = RED
     size: float = 28.0
     #: Measured by the renderer (it owns the fonts) whenever text or size
     #: changes, so hits and handles do not need a font of their own.
@@ -331,7 +468,7 @@ class Badge(Item):
     x: float = 0.0  # centre
     y: float = 0.0
     n: int = 1
-    color: Color = (1.0, 0.23, 0.19, 1.0)
+    color: Color = RED
     radius: float = 16.0
 
     def bounds(self) -> Rect4:
@@ -474,12 +611,14 @@ class Doc:
         self._undo: list[State] = []
         self._redo: list[State] = []
         self._next_id = 1
+        #: How much upscaling has magnified the picture; new marks are drawn to match.
+        self.unit = 1.0
 
     # -- sizes that depend on the picture -----------------------------------
 
     def default_width(self) -> float:
         """A stroke width that looks the same on a 1080p grab and a 4K one."""
-        return max(3.0, round(max(self.width, self.height) / 450 * 1.5, 1))
+        return max(5.0, round(max(self.width, self.height) / 450 * 1.5, 1))
 
     def default_text_size(self) -> float:
         return max(24.0, round(max(self.width, self.height) / 45))
@@ -549,6 +688,7 @@ class Doc:
     def scale_all(self, f: float, new_w: int, new_h: int) -> None:
         self.width = new_w
         self.height = new_h
+        self.unit *= f
         for item in self.items:
             item.scaled(f)
         self._undo.clear()

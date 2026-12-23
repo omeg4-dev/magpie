@@ -35,14 +35,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-gi.require_version("Graphene", "1.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Graphene, Gtk, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 from ..config import load  # noqa: E402
 from ..palette import Palette, _rgb, read  # noqa: E402
-from ..ui.style import MONO, SANS  # noqa: E402
+from ..ui.style import MONO  # noqa: E402
+from .canvas import _colour, _rect, texture_of  # noqa: E402
 from .grab import Window, native_rect, nudge_step, pixel_hex, window_at  # noqa: E402
 from .style import OPENING  # noqa: E402
 
@@ -98,24 +98,6 @@ class _Canvas(Gtk.Widget):
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
         self.owner._snapshot(snapshot, self.get_width(), self.get_height())
-
-
-def _rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, w, h)
-
-
-def _colour(r: float, g: float, b: float, a: float) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    c.red, c.green, c.blue, c.alpha = r, g, b, a
-    return c
-
-
-def texture_of(surface: cairo.ImageSurface) -> Gdk.MemoryTexture:
-    """The monitor as a texture, in its own pixels. The screen is opaque, so X not A."""
-    surface.flush()
-    return Gdk.MemoryTexture.new(
-        surface.get_width(), surface.get_height(), Gdk.MemoryFormat.B8G8R8X8,
-        GLib.Bytes.new(bytes(surface.get_data())), surface.get_stride())
 
 
 class RegionOverlay(Gtk.Window):
@@ -194,6 +176,16 @@ class RegionOverlay(Gtk.Window):
         self._flash = None
         self._reset()
         self.hint.set_visible(True)
+        if Gtk4LayerShell is not None:
+            Gtk4LayerShell.set_keyboard_mode(self, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+        self.area.queue_draw()
+
+    def freeze(self) -> None:
+        """The choice is made; stay up, plainly dimmed, until the editor is there."""
+        self._reset()
+        self.hint.set_visible(False)
+        if Gtk4LayerShell is not None:
+            Gtk4LayerShell.set_keyboard_mode(self, Gtk4LayerShell.KeyboardMode.NONE)
         self.area.queue_draw()
 
     def disarm(self) -> None:
@@ -275,18 +267,18 @@ class RegionOverlay(Gtk.Window):
             self._loupe(snapshot, width, height, accent)
 
     def _outline(self, snapshot, hole, accent) -> None:
+        """A light line outside and the accent inside: visible on a white page and on a
+        black one. Eight strips on whole native pixels; a cairo node here would be a
+        surface as big as the selection, made anew on every pointer move."""
         x, y, w, h = hole
-        ctx = snapshot.append_cairo(_rect(x - 2, y - 2, w + 4, h + 4))
-        # A light line outside and the accent inside: visible on a white
-        # page and on a black one.
-        ctx.set_line_width(1)
-        ctx.set_source_rgba(1, 1, 1, 0.9)
-        ctx.rectangle(x - 0.5, y - 0.5, w + 1, h + 1)
-        ctx.stroke()
-        ctx.set_source_rgba(*accent, 1)
-        ctx.set_line_width(1.5)
-        ctx.rectangle(x + 0.75, y + 0.75, max(0, w - 1.5), max(0, h - 1.5))
-        ctx.stroke()
+        px = 1 / self._scale()
+        white, tint = _colour(1, 1, 1, 0.9), _colour(*accent, 1)
+        for colour, inset, t in ((white, -px, px), (tint, 0, min(2 * px, w / 2, h / 2))):
+            x0, y0, x1, y1 = x + inset, y + inset, x + w - inset, y + h - inset
+            snapshot.append_color(colour, _rect(x0, y0, x1 - x0, t))
+            snapshot.append_color(colour, _rect(x0, y1 - t, x1 - x0, t))
+            snapshot.append_color(colour, _rect(x0, y0 + t, t, max(0, y1 - y0 - 2 * t)))
+            snapshot.append_color(colour, _rect(x1 - t, y0 + t, t, max(0, y1 - y0 - 2 * t)))
 
     def _pango(self, ctx, text: str, family: str, size: float, weight=Pango.Weight.NORMAL):
         layout = PangoCairo.create_layout(ctx)
