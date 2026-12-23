@@ -23,6 +23,9 @@ __all__ = ["apply", "watch", "css", "OPENING"]
 
 #: The class that plays the opening animation, and how long each part takes (ms).
 OPENING = "opening"
+#: How dark everything gets that is not the picture, in the overlay and round the card:
+#: the same, so that going from one to the other does not blink.
+DIM = 0.54
 DIM_MS, CARD_MS, PILL_MS, HINT_MS = 110, 120, 90, 110
 
 #: The editor's greys, under the names the rest of magpie uses.
@@ -64,7 +67,7 @@ window.shot-overlay {{ background: transparent; }}
 /* ── editor ───────────────────────────────────────────────────────────── */
 
 window.shot-editor {{
-  background-color: alpha(#000000, 0.58);
+  background-color: alpha(#000000, {DIM});
   font-family: {SANS};
   color: {n.bone};
 }}
@@ -291,13 +294,13 @@ gridview.emoji > child:selected, gridview.emoji > child:focus {{ background: {n.
 }}
 @keyframes shot-dim-in {{
   from {{ background-color: alpha(#000000, 0); }}
-  to   {{ background-color: alpha(#000000, 0.58); }}
+  to   {{ background-color: alpha(#000000, {DIM}); }}
 }}
 @keyframes shot-fade-in {{
   from {{ opacity: 0; }}
   to   {{ opacity: 1; }}
 }}
-window.shot-editor.opening {{ animation: shot-dim-in {DIM_MS}ms ease-out; }}
+window.shot-editor.dimming {{ animation: shot-dim-in {DIM_MS}ms ease-out; }}
 window.shot-editor.opening .card {{ animation: shot-card-in {CARD_MS}ms ease-out; }}
 .pill.opening {{ animation: shot-fade-in {PILL_MS}ms ease-out; }}
 .shot-hint.opening {{ animation: shot-fade-in {HINT_MS}ms ease-out; }}

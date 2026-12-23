@@ -44,7 +44,7 @@ from ..palette import Palette, _rgb, read  # noqa: E402
 from ..ui.style import MONO  # noqa: E402
 from .canvas import _colour, _rect, texture_of  # noqa: E402
 from .grab import Window, native_rect, nudge_step, pixel_hex, window_at  # noqa: E402
-from .style import OPENING  # noqa: E402
+from .style import DIM, OPENING  # noqa: E402
 
 try:
     gi.require_version("Gtk4LayerShell", "1.0")
@@ -55,7 +55,6 @@ except (ValueError, ImportError):  # pragma: no cover - depends on the machine
 __all__ = ["RegionOverlay", "NAMESPACE", "as_layer"]
 
 NAMESPACE = "magpie-shot"
-DIM = 0.52
 MIN_SIDE = 4  # logical pixels; smaller than this is a click, not a region
 LOUPE_R = 56
 LOUPE_ZOOM = 9

@@ -181,9 +181,11 @@ class Session:
         return self.editor
 
     def _on_close(self) -> None:
+        self._hide_overlays()       # Esc can be quicker than the handover
         self.state = "idle"
 
     def _on_save(self, renderer, items) -> None:
+        self._hide_overlays()
         self.state = "idle"
         self._deliver_png_async(lambda: renderer.export_png(items))
 

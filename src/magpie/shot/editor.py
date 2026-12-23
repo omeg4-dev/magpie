@@ -19,6 +19,7 @@ from __future__ import annotations
 import gc
 import copy
 import math
+import time
 from typing import Callable
 
 import cairo
@@ -31,10 +32,10 @@ from gi.repository import Gdk, GLib, Graphene, Gtk  # noqa: E402
 
 from ..config import load  # noqa: E402
 from . import icons, prefs, shapes, upscale  # noqa: E402
-from .canvas import Canvas  # noqa: E402
+from .canvas import Canvas, _colour  # noqa: E402
 from .crop import CropBox  # noqa: E402
 from .curve import RingDraw  # noqa: E402
-from .style import OPENING  # noqa: E402
+from .style import DIM, OPENING  # noqa: E402
 from .emojipicker import EmojiPicker  # noqa: E402
 from .model import (PALETTE, Arrow, Badge, Blur, Doc, Ellipse, Highlighter, Item,  # noqa: E402
                     Line, Pen, Pixelate, Rect, Redact, Sticker, Text, Tool, rgba)
@@ -69,6 +70,9 @@ TOOLS = (
 )
 
 #: On the bar, in this order; the others are behind "More".
+#: Longest wait for the compositor to confirm a frame before going on without it.
+HANDOVER_S = 0.3
+
 FRONT = (Tool.ARROW, Tool.ELLIPSE, Tool.RECT, Tool.PEN, Tool.TEXT, Tool.BLUR, Tool.CROP, Tool.STICKER)
 MORE = (Tool.LINE, Tool.HIGHLIGHTER, Tool.BADGE, Tool.PIXELATE, Tool.REDACT)
 
@@ -140,8 +144,6 @@ class _Backdrop(Gtk.Widget):
     """The frozen screen behind the card, for the few frames in which the region
     overlay leaves and the editor arrives. Without it the desktop shows in between."""
 
-    SHADE = 0.58
-
     def __init__(self) -> None:
         super().__init__()
         self.texture = None
@@ -155,9 +157,7 @@ class _Backdrop(Gtk.Widget):
             return
         box = Graphene.Rect().init(0, 0, self.get_width(), self.get_height())
         snap.append_texture(self.texture, box)
-        shade = Gdk.RGBA()
-        shade.alpha = self.SHADE
-        snap.append_color(shade, box)
+        snap.append_color(_colour(0, 0, 0, DIM), box)
 
 
 def _unfocusable(widget: Gtk.Widget) -> Gtk.Widget:
@@ -311,6 +311,8 @@ class Editor(Gtk.Window):
         self.picker.connect("picked", self._sticker_picked)
         self.picker.connect("sharpened", self._sticker_sharpened)
         self.picker.connect("closed", self._picker_closed)
+        # Esc is the search field's own key and would end there: it closes the list.
+        self.picker.search.connect("stop-search", self._leave_picker)
 
     def _bar(self) -> Gtk.Widget:
         """Tools on the left, the way out on the right."""
@@ -575,34 +577,44 @@ class Editor(Gtk.Window):
         # only the card fades: the screen behind it is already dim.
         if self._animate:
             self.add_css_class(OPENING)
-        clock, frames = self.get_frame_clock(), [0, 0]
+            if self.backdrop.texture is None:
+                self.add_css_class("dimming")
+        # A frame that is painted is not yet on the monitor: the first one, with all its
+        # new textures, takes some 70 ms more. So this waits for the compositor to say
+        # that it was shown, lets the overlay go, waits again, and drops the backdrop.
+        clock = self.get_frame_clock()
+        steps = [self._handed_over, lambda: self.backdrop.set_texture(None)]
+        state = {"timings": None, "since": 0.0}
 
         def painted(*_a) -> None:
-            frames[0] += 1
-            if frames[0] == 2:
-                shown, self._on_shown = self._on_shown, None
-                if shown is not None:
-                    shown()
-            if frames[0] >= 5:      # the overlay is gone by now; so may its picture
-                clock.disconnect(frames[1])
-                if self.backdrop.texture is not None:
-                    self.backdrop.set_texture(None)
-            else:
-                self.queue_draw()
+            timings, now = state["timings"], time.monotonic()
+            if timings is None:
+                state["timings"], state["since"] = clock.get_current_timings(), now
+            elif timings.get_complete() or now - state["since"] > HANDOVER_S:
+                steps.pop(0)()
+                state["timings"] = None
+            if steps:
                 self.backdrop.queue_draw()
+            else:
+                clock.disconnect(state["id"])
 
-        frames[1] = clock.connect("after-paint", painted)
+        state["id"] = clock.connect("after-paint", painted)
+        self.backdrop.queue_draw()
+
+    def _handed_over(self) -> None:
+        shown, self._on_shown = self._on_shown, None
+        if shown is not None:
+            shown()
 
     def _close(self) -> None:
         self._cancel_job()
         self.remove_css_class(OPENING)
+        self.remove_css_class("dimming")
         self.picker.popdown()
         self.more.popdown()
         self.set_visible(False)
         self.backdrop.set_texture(None)
-        shown, self._on_shown = self._on_shown, None
-        if shown is not None:
-            shown()
+        self._handed_over()
         self.renderer = None
         self.canvas.show(None)
         self._crop = None
@@ -1324,6 +1336,10 @@ class Editor(Gtk.Window):
 
     # -- emoji --------------------------------------------------------------
 
+    def _leave_picker(self, _search) -> None:
+        self._eat_release.add(Gdk.KEY_Escape)       # or letting go would close the screenshot
+        self.picker.popdown()
+
     def _open_picker(self) -> None:
         self._finish_text()
         self._sync_tools()
@@ -1398,6 +1414,7 @@ class Editor(Gtk.Window):
     def _pressed(self, _c, keyval, _code, state) -> bool:
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        self._eat_release.discard(keyval)       # a new press, whatever the last one was for
 
         if self.picker_open:
             if keyval in (Gdk.KEY_Escape, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
