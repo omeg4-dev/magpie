@@ -228,7 +228,7 @@ def test_ring_outline_polygons_inner_inside_outer_and_swoosh_varies():
         assert sh.strokes == ()
         assert len(sh.outline) == 2
         outer, inner = sh.outline
-        assert 48 <= len(outer) == 72 and len(inner) <= 240
+        assert 48 <= len(outer) == len(inner) <= 240
         assert _is_simple_polygon(outer)
         assert _is_simple_polygon(inner)
         # Opposite directions
