@@ -24,7 +24,26 @@ def lines(entry, dimensions: tuple[int, int] | None = None) -> list[str]:
     """The facts about this entry, one string per line."""
     if entry.kind == "image":
         return _picture(entry, dimensions)
+    if entry.kind == "text":
+        return _text(entry)
     return [_one_line(entry)]
+
+
+SEP = "   ·   "
+
+
+def _text(entry) -> list[str]:
+    head = [entry.mime, size(entry.bytes)]
+    if entry.text:
+        count = len(entry.text.splitlines()) or 1
+        head.append(f"{count} line" if count == 1 else f"{count} lines")
+    if entry.times_seen > 1:
+        head.append(f"copied {entry.times_seen} times")
+    said = [SEP.join(head), _when(entry)]
+    if entry.path:
+        said.append(Path(entry.path).name)
+        said.append(str(Path(entry.path).parent))
+    return said
 
 
 def _one_line(entry) -> str:
@@ -33,7 +52,7 @@ def _one_line(entry) -> str:
         bits.append(f"copied {entry.times_seen} times")
     if entry.path:
         bits.append(entry.path)
-    return "   ·   ".join(bits)
+    return SEP.join(bits)
 
 
 def _picture(entry, dimensions: tuple[int, int] | None) -> list[str]:
@@ -45,7 +64,7 @@ def _picture(entry, dimensions: tuple[int, int] | None) -> list[str]:
     if entry.times_seen > 1:
         head.append(f"copied {entry.times_seen} times")
 
-    said = ["   ·   ".join(head), _when(entry)]
+    said = [SEP.join(head), _when(entry)]
     if entry.path:
         # The name and the folder on separate lines: the name is what you are
         # looking for and the folder is the long part that used to push it off
@@ -57,7 +76,7 @@ def _picture(entry, dimensions: tuple[int, int] | None) -> list[str]:
 
 def _when(entry) -> str:
     when = datetime.fromtimestamp(entry.first_seen_ms / 1000)
-    said = when.strftime("%d %B %Y, %H:%M")
+    said = when.strftime("%d.%m.%Y, %H:%M")
     return said + " (reconstructed)" if entry.time_approx else said
 
 

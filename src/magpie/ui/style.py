@@ -200,24 +200,38 @@ window.magpie {{
 .preview-image {{ padding: 18px; }}
 .preview scrolledwindow {{ background: transparent; }}
 
-/* The facts and the buttons are one footer under the picture, not two boxes
-   stacked on it: one hairline above the whole thing, nothing between them. */
-.footer {{ border-top: 1px solid {p.quill}; }}
-.facts {{ padding: 12px 18px 4px 18px; }}
+/* The footer under the preview has a distinct contrasting background. */
+.footer {{
+  border-top: 1px solid {p.quill};
+  background: {p.surface_lowest};
+  padding: 12px 14px 14px 14px;
+}}
+
+/* The facts sit in a rounded, clean card badge with a subtle border and background. */
+.facts {{
+  background: {p.pane};
+  border: 1px solid {p.quill};
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}}
 .fact-lead {{
-  font-family: {MONO};
-  font-size: 11px;
+  font-family: {SANS};
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   color: {p.bone};
 }}
 .fact {{
-  font-family: {MONO};
+  font-family: {SANS};
   font-size: 11px;
+  letter-spacing: 0.2px;
   color: {p.ash};
 }}
 
 .actions {{
   background: transparent;
-  padding: 8px 14px 12px 14px;
+  padding: 0;
 }}
 .actions button {{
   background: {p.slate};
@@ -225,12 +239,15 @@ window.magpie {{
   border-radius: 11px;
   color: {p.bone};
   font-family: {SANS};
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 7px 13px;
+  padding: 8px 15px;
   box-shadow: none;
 }}
-.actions button:hover {{ background: {p.quill}; }}
+.actions button:hover {{
+  background: {p.quill};
+  border-color: {p.edge};
+}}
 .actions button.primary {{
   background: {p.accent_dim};
   border-color: {p.accent};

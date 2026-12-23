@@ -22,13 +22,23 @@ def make(**kwargs) -> Entry:
     return Entry(**fields)
 
 
-def test_a_copied_string_is_one_line():
-    assert len(lines(make())) == 1
+def test_a_copied_string_has_two_lines_for_metadata_and_time():
+    assert len(lines(make())) == 2
 
 
-def test_that_line_says_when_what_and_how_big():
-    said = lines(make())[0]
-    assert "text/plain" in said and "511 B" in said and "2026" in said
+def test_that_first_line_says_what_and_how_big_second_says_when():
+    said = lines(make())
+    assert "text/plain" in said[0] and "511 B" in said[0]
+    assert "2026" in said[1]
+
+
+def test_a_text_document_says_how_many_lines_it_has():
+    said = lines(make(text="first\nsecond\nthird"))[0]
+    assert "3 lines" in said
+
+
+def test_one_line_of_text_uses_the_singular():
+    assert "1 line" in lines(make(text="one"))[0]
 
 
 def test_something_copied_more_than_once_says_so():
@@ -36,7 +46,7 @@ def test_something_copied_more_than_once_says_so():
 
 
 def test_a_reconstructed_time_admits_it():
-    assert "reconstructed" in lines(make(time_approx=True))[0]
+    assert "reconstructed" in lines(make(time_approx=True))[1]
 
 
 # -- pictures ---------------------------------------------------------------
