@@ -197,6 +197,7 @@ button.cta .key {{ background: alpha({n.on_accent}, 0.12); }}
 button.ghost .key, popover.more .key {{ background: {n.quill}; color: {n.ash}; }}
 
 popover.more > contents {{
+  font-family: {SANS};
   background: {n.pane};
   border: 1px solid {n.edge};
   border-radius: 13px;
@@ -237,6 +238,7 @@ textview.annotation, textview.annotation text {{
 /* ── the emoji picker ─────────────────────────────────────────────────── */
 
 popover.emoji > contents {{
+  font-family: {SANS};
   background: {n.ink};
   border: 1px solid {n.edge};
   border-radius: 16px;
