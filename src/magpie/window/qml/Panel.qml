@@ -47,7 +47,7 @@ Item {
                 width: (root.wall ? card.width : card.width - root.f.pane) - x
                 clip: true
                 Sheet { id: list; kind: "list"; visible: ui.kind === kind; x: root.f.pad - bleed; width: root.f.smallW - root.f.rail - root.f.pane - x; height: parent.height; pool: 14; ring: false; cell: ListCell {} }
-                Sheet { id: cards; kind: "cards"; visible: ui.kind === kind; x: root.f.pad - bleed; width: parent.width - x; height: parent.height; pool: 32; cell: CardCell {} }
+                Sheet { id: cards; kind: "cards"; visible: ui.kind === kind; x: root.f.pad - bleed; width: parent.width - x; height: parent.height; pool: 36; margin: 230; cell: CardCell {} }
                 Sheet { id: wallSheet; kind: "wall"; visible: ui.kind === kind; x: root.f.pad - bleed; width: parent.width - x; height: parent.height; pool: 90; radius: Theme.tileRadius
                         cell: WallCell {} onOpened: root.enlarge() }
                 Slider { id: slider; objectName: "slider"; sheet: root.sheet; anchors { right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: 4; bottomMargin: 16 } width: ui.kind === "list" ? root.f.slim : root.f.slide }

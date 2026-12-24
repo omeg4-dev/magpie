@@ -1,5 +1,6 @@
 """A window behind the window: notes what it is typed, where it is clicked and what is dropped on it. usage: editor.py OUT.json"""
 import json
+import os
 import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -12,8 +13,7 @@ class Editor(QtWidgets.QPlainTextEdit):
         seen.update(text=self.toPlainText(), active=self.isActiveWindow())
         with open(out + ".new", "w") as f:
             json.dump(seen, f)
-        QtCore.QFile.remove(out)
-        QtCore.QFile.rename(out + ".new", out)
+        os.replace(out + ".new", out)                           # in one step: a reader must never find nothing
 
     def mousePressEvent(self, e):
         seen["clicks"] += 1

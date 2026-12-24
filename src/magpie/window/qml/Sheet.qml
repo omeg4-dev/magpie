@@ -18,6 +18,13 @@ Item {
     readonly property real shownY: Math.round(contentY * Theme.dpr) / Theme.dpr
     readonly property int first: firstAt(shownY - 40)
     readonly property bool gliding: glide.running
+    // The cells begin at entry `lead`. It follows the scrolling a cell or two per frame, so that a row which comes near is not
+    // filled in one go: four cards at once cost a frame. What is in view never waits for that, see follow().
+    property int margin: 40
+    property int lead: 0
+    onShownYChanged: follow(0)
+    onHeightChanged: follow(0)
+    FrameAnimation { running: root.visible && root.lead !== root.firstAt(root.shownY - root.margin); onTriggered: root.follow(1) }
     property var old: null
     property int cut: 0
     property int rev: -1
@@ -35,6 +42,13 @@ Item {
         let lo = 0, hi = count - 1
         while (lo < hi) { const m = (lo + hi) >> 1; if (b[m * 4 + 1] + b[m * 4 + 3] < d) lo = m + 1; else hi = m }
         return Math.max(0, lo)
+    }
+    function follow(step) {
+        const near = firstAt(shownY - margin), away = Math.abs(near - lead)
+        if (!away) return
+        const end = firstAt(shownY + height + bleed)
+        if (away > 12 || lead > firstAt(shownY - bleed) || lead + pool <= end) lead = near
+        else if (step) lead += Math.sign(near - lead) * Math.ceil(away / 4)
     }
     function place(at, k) {
         if (at < 0 || at >= count) return 0
@@ -59,6 +73,7 @@ Item {
         if (next.how === "fresh" && !next.stay) contentY = 0
         else if (keep >= 0 && !moves) contentY = Math.min(last, next.boxes[keep * 4 + 1] / Theme.dpr - off)
         else contentY = Math.min(contentY, last)
+        lead = firstAt(shownY - margin)
         if (moves) change.restart()
         Qt.callLater(() => still = false)
     }
@@ -93,7 +108,7 @@ Item {
             Loader {
                 id: slot
                 required property int index
-                readonly property int at: { const n = root.pool, f = root.first; return f + ((index - f % n) + n) % n }
+                readonly property int at: { const n = root.pool, f = root.lead; return f + ((index - f % n) + n) % n }
                 readonly property bool there: at < root.count
                 readonly property bool fresh: root.morph < 1 && root.by > 0 && at >= root.cut && at < root.cut + root.by
                 x: root.place(at, 0); y: root.place(at, 1); width: root.place(at, 2); height: root.place(at, 3)

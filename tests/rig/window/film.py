@@ -10,6 +10,7 @@ import sys
 
 from desk import OUT, ground, keys, run, say
 
+
 def script(w):
     subprocess.run(["hyprctl", "eval", "hl.config({ cursor = { invisible = true } })"], capture_output=True, check=True)
     ground(w)
@@ -62,10 +63,13 @@ def script(w):
     film.terminate()
     film.wait()
     say(box=box)
-    # One palette per picture and no dithering in time: anything cleverer leaves traces of the last view on the dark ground.
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.9", "-i", f"{OUT}/window.mkv", "-vf",
-                    "fps=16,scale=900:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=200:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle",
-                    sys.argv[1]], check=True)
+    # Full quality: below it gifski saves bytes by leaving traces of the last view on the dark ground.
+    work = f"{OUT}/film"
+    os.makedirs(work, exist_ok=True)
+    for old in os.listdir(work):
+        os.unlink(f"{work}/{old}")
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", "0.9", "-i", f"{OUT}/window.mkv", "-vf", "fps=16,scale=900:-2:flags=lanczos", f"{work}/%04d.png"], check=True)
+    subprocess.run(["gifski", "-q", "--fps", "16", "--quality", "100", "-W", "900", "-o", sys.argv[1], *sorted(f"{work}/{f}" for f in os.listdir(work))], check=True)
 
 
 run(script)

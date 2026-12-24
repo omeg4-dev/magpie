@@ -218,9 +218,9 @@ class Desk:
 
     def soon(self, what, fn, want=True, timeout=3.0):
         end = time.monotonic() + timeout
-        while fn() != want and time.monotonic() < end:
+        while (got := fn()) != want and time.monotonic() < end:
             time.sleep(0.03)
-        return self.check(what, fn(), want)
+        return self.check(what, got, want)
 
     def done(self, losses: int = 0) -> int:
         log = (self.tmp / "window.log").read_text() if (self.tmp / "window.log").exists() else ""

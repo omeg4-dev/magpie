@@ -35,6 +35,25 @@ def script(w):
         box, y, h = w.ui.lay.boxes[total - 1], sheet.property("shownY") * d, sheet.height() * d
         check(f"{mode}: the oldest of {total}", w.ui.shelf.at == total - 1 and box[1] >= y - 1 and box[1] + box[3] <= y + h + 1)
 
+    for mode in ("clipboard", "grid", "screenshots"):                       # the cells follow the scrolling: never too late?
+        w.open(mode)
+        yield 0.4
+        sheet, d, pool = w.panel.property("sheet"), w.win.devicePixelRatio(), w.panel.property("sheet").property("pool")
+        boxes, height, late, looks, crowd = w.ui.lay.boxes, sheet.height(), 0, 0, 0
+        for step in (3, -3, 47, -47, 200, -200, 1100, -1100):
+            for _ in range(60):
+                sheet.setProperty("contentY", max(0, min(sheet.property("last"), sheet.property("contentY") + step)))
+                yield 0.004
+                top, lead = sheet.property("shownY") * d, sheet.property("lead")
+                view = [n for n, (x, y, _w, h) in enumerate(boxes[:3000]) if y + h > top and y < top + height * d]
+                looks, crowd = looks + 1, max(crowd, len(view))
+                late += bool(view) and not (lead <= view[0] and view[-1] < lead + pool)
+        check(f"{mode}: every entry in view has its cell", late == 0 and looks == 480, f"{late} of {looks} looks, at most {crowd} in view of {pool}")
+        w.close()
+        yield 0.3
+    w.open("screenshots")
+    yield 0.4
+
     slider, sheet = w.panel.findChild(QtCore.QObject, "slider"), w.panel.property("sheet")
     names, height, wanted = set(), slider.property("height"), {h.key for h in w.ui.lay.heads}
     ask = QtQml.QQmlExpression(QtQml.qmlContext(slider), slider, "")

@@ -4,7 +4,7 @@
 
 **A clipboard that keeps everything, and a screenshot tool that draws the red arrow.**
 
-Two halves of one resident process on a Wayland desktop. One remembers what you copied.
+Two small residents of a Wayland desktop. One remembers what you copied.
 The other makes the pictures it ends up remembering.
 
 <img src="docs/shot.gif" width="760" alt="Dragging a region, drawing a curved red arrow and a circle in one movement each, saving">
@@ -86,16 +86,52 @@ whenever it fits, and the frame is drawn by the graphics card.
 ## 📋 The clipboard
 
 <div align="center">
-<img src="docs/demo.gif" width="720" alt="The magpie gallery">
+<img src="docs/demo.gif" width="760" alt="Arrowing through the list, searching, the window growing into the cards and the wall of screenshots, pulling the date slider, enlarging a picture">
 </div>
 
 ```
 Super + V           the clipboard
-Super + Shift + V   straight into the screenshot browser
+Super + Shift + V   straight into the screenshots
 Escape              close          Enter    copy and close
-↑ ↓ ← →             move           PgUp/Dn  ten rows at a time
-anything else       goes into the filter box
 ```
+
+The list is as it was: newest first, preview beside it. The other tabs need more room, so the
+window grows into them. Cards for everything, starred things, and a wall of screenshots in their
+real shapes, with nothing cropped to a polite square.
+
+The wall is one long scroll through every year, with a date slider at the edge, as in a phone
+gallery. Click the name of a month to see only that month. Click it again to get the others back.
+
+| Key | | Key | |
+|---|---|---|---|
+| `Tab` | next tab, `Shift+Tab` back | `Space` | enlarge, and put it back |
+| `↑` `↓` `←` `→` | move, also between big pictures | `PgUp` `PgDn` | a screenful |
+| `Ctrl+S` | star | `Ctrl+O` | open the link, file or picture |
+| `Ctrl+Shift+C` | copy the path | `Del` | delete, `Ctrl+Z` regrets it |
+| `Ctrl+Home` `Ctrl+End` | newest, oldest | anything else | goes into the search box |
+
+Pictures can be dragged out into another program. Links show whose they are, code is coloured,
+and sentences are finally set in a font for sentences. None of that asks the internet anything.
+
+Search takes words in any order and the beginnings of them: `spoon silv` finds the silver spoon.
+Put `"quotes"` around what has to stand together. The command line finds exactly the same.
+
+### Sharp, and not late either
+
+This half had the same trouble as the other: thumbnails slightly out of focus at 125 %, and a
+wheel that jumped. It is now drawn by Qt Quick, in a process of its own, so neither half can take
+the other down. If the graphics card walks out, it carries on in software where you left it.
+
+| | Old window | v0.4.0 |
+|---|---|---|
+| Key to first frame, median | 12 ms | 4 ms |
+| Until it has stopped moving | 84 ms | 4 ms |
+| Longest gap between two frames while scrolling | 14.4 ms | 8.8 ms |
+| Detail left in a thumbnail at 125 % | 57–85 % | 100 % |
+| How far down 4,000 copies go | 2,000 | 4,000 |
+| Memory after scrolling through everything (PSS) | 357 MB | 259 MB |
+
+*(2560×1440 at 180 Hz. The very first opening after login takes 41 ms, and I had hoped for 200 MB.)*
 
 ### It doesn't forget
 
@@ -142,10 +178,14 @@ magpie ocr [n]           # read pictures nobody has read yet
 magpie stats             # what the store holds
 ```
 
-`systemd/` has the service that keeps the window warm and the timers that feed it;
-`wl-paste --watch magpie store` catches every copy. The service asks GTK for its GL renderer,
-which here redraws an arrow about twice as fast as Vulkan. If your graphics card disagrees,
-delete that line.
+`systemd/` has two services, `magpie-window` for the clipboard and `magpie-view` for the screenshot
+tool, and the timers that feed them; `wl-paste --watch magpie store` catches every copy.
+`magpie-view` asks GTK for its GL renderer, which here redraws an arrow about twice as fast as
+Vulkan. If your graphics card disagrees, delete that line.
+
+The clipboard window needs PySide6 and layer-shell-qt, and Pygments for the colours in code. The old
+GTK window is still in there: put `window = "gtk"` into `~/.config/magpie/config.toml` and restart
+both services.
 
 ## 🧪 Trying it without showing anyone your clipboard
 
@@ -153,16 +193,18 @@ delete that line.
 MAGPIE_CONFIG=/path/to/demo.toml magpie view
 ```
 
-Points the whole program at another config, and so at another store. A sandboxed viewer also takes
-its own identity rather than activating the instance already running. Otherwise the real clipboard
+Points the whole program at another config, and so at another store. A sandboxed viewer also starts
+a window of its own rather than waking the one already running. Otherwise the real clipboard
 answers and the sandbox is ignored in silence. *(The pictures here are planted. Ask me how I know.)*
 
 ## ✅ Tests
 
 ```sh
-python -m pytest          # 495 passed
-tests/rig/up.sh           # a nested Hyprland, for what only a real screen can tell
-tests/rig/run.sh bench.py # sharpness and redraw times, in there
+python -m pytest                  # 801 passed
+tests/rig/up.sh                   # a nested Hyprland, for what only a real screen can tell
+tests/rig/run.sh bench.py         # the screenshot tool in there: sharpness and redraw times
+tests/rig/window/run.sh bench.py  # the clipboard, the same way
+python tests/nested/run.py 1.25   # real keys and a real mouse, on a desktop nobody is using
 ```
 
 📓 The long version, with the recovery of 815 entries from two dead stores and why every decision

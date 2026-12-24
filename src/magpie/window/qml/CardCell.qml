@@ -7,13 +7,14 @@ Item {
     property int rev: -1
     readonly property var row: { root.rev; return at >= 0 ? ui.row(at) : ({}) }
     readonly property bool image: row.kind === "image"
-    Rectangle { anchors.fill: parent; radius: Theme.boxRadius; color: hover.hovered ? Theme.c.raised : Theme.c.tile }
+    Rectangle { id: ground; anchors.fill: parent; radius: Theme.boxRadius; color: hover.hovered ? Theme.c.raised : Theme.c.tile }
     Pic { id: pic; rev: root.rev; visible: root.image; x: 8; y: 8; width: root.width - 16; height: 160; radius: 6; ground: false; place: root.place; at: root.image ? root.at : -1 }
     Item {
         visible: !root.image
         x: 16; y: 14; width: root.width - 32; height: 152; clip: true
         Label { id: site; visible: root.row.kind === "link" || root.row.kind === "path"; width: parent.width; text: root.row.title || ""; font.weight: Font.DemiBold; code: false }
         Label {
+            id: body
             y: site.visible ? 26 : 0; width: parent.width; height: parent.height - y
             readonly property string kind: root.row.kind || ""
             code: kind === "code" || kind === "link" || kind === "path"
@@ -23,6 +24,12 @@ Item {
             textFormat: root.row.html || (kind === "code" && text.startsWith("<pre")) ? Text.RichText : Text.PlainText
             wrapMode: kind === "code" && !root.row.short ? Text.NoWrap : kind === "link" || kind === "path" ? Text.WrapAnywhere : Text.Wrap
             lineHeight: 1.1; maximumLineCount: 8
+        }
+        Rectangle {                                             // a long line of code fades out; it is not cut through a letter
+            visible: body.wrapMode === Text.NoWrap
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 32
+            gradient: Gradient { orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Theme.clear(ground.color, 0) } GradientStop { position: 0.9; color: ground.color } }
         }
     }
     Icon { x: 16; anchors { bottom: parent.bottom; bottomMargin: 13 } size: 16; name: root.row.icon || "" }

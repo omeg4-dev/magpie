@@ -82,74 +82,109 @@ not to have guessed.
 
 A layer-shell surface, not a window. No border, no titlebar, no place in the
 window stack to argue over: it appears where it is put, takes the keyboard, and
-goes away again — the same kind of thing the bar is. It fades in over a tenth
-of a second and makes a small noise, and that is the whole of the ceremony.
+goes away again — the same kind of thing the bar is. It makes a small noise, and
+that is the whole of the ceremony.
 
-**It is already running when you press the key.** `magpie-view.service` builds
-the window once at login and then waits, hidden. Opening it is one query and
-one draw: about ten milliseconds, against half a second to start GTK and open
-the store.
+Until v0.3.0 it was GTK, in one process with the screenshot tool. It is Qt Quick
+now (`window/`), in a process of its own. The old one is still in `ui/`, behind
+`window = "gtk"`.
+
+**It is already running when you press the key.** `magpie-window.service` builds
+the window once at login and then waits, hidden. Opening it is one D-Bus call and
+one draw. The four tabs are laid out ahead of time, while nobody is looking,
+because the first version was only instant on paper: the frames were quick, and
+the up to 135 milliseconds before the first of them were not in my benchmark.
+
+**The surface never changes size.** It is as large as the largest tab from the
+start and mostly transparent. What grows is the card drawn in it, and the region
+that takes the pointer. Resizing the surface itself means asking the compositor
+for permission sixty times on the way to being wider.
+
+**Everything sits on whole pixels.** At 125 % only every fourth logical pixel is
+one, so sizes and positions are multiples of four, the scroll offset is rounded
+to device pixels, and a thumbnail is made at exactly the size it is shown. In the
+big view one pixel of the picture is one pixel of the screen whenever it fits.
+
+**The whole index is in memory.** All four thousand rows without their text are
+eight milliseconds of SQLite. That is cheaper than being clever about pages, and it
+is why the slider knows where March is. The texts are
+fetched for the rows on screen.
 
 **The colours are the wallpaper's.** Noctalia regenerates the desktop's palette
 on every wallpaper change and writes it to `~/.config/hypr/noctalia.lua`;
-magpie reads that and derives everything from it (`palette.py`) — the three
-panels are the surface colour stepped up and down, the caret and the lit mode
-are the primary, the text is white tinted towards it. There is a file monitor
-on it, so the window follows a wallpaper change without being restarted. Two
-colours are not the wallpaper's business: the star is yellow because a star is
-yellow, and Delete is the theme's own error colour.
+magpie reads that and derives everything from it (`palette.py`). The window
+follows a wallpaper change without being restarted. `window/look.py` then checks
+what came out: a text that would fall below a contrast of 4.5 against its ground
+is moved until it does not, because a wallpaper has no opinion on legibility.
+The star is yellow because a star is yellow, and Delete is the theme's own error
+colour.
 
-**The caret is always in the filter box.** Typing narrows the list whatever
-else you were doing — including while you are arrowing through it, because
-narrowing and looking are the same motion. Every other control has focus turned
-off so that it cannot steal the keyboard.
+**The caret is always in the search box.** Typing narrows the list whatever else
+you were doing. That is also why every other key had to be one that does not type
+anything, or, like Space, one that would type something pointless into an empty
+box.
 
-**Nothing is drawn that is not on screen.** The list and the grid are two
-virtualised views over one model, and a refresh works out the smallest change
-that gets from what is shown to what is wanted (`update.py`) — usually "two new
-ones at the top", which costs a millisecond instead of ninety. Thumbnails
-decode when the window is idle, never while it is trying to paint.
+Four tabs, on the rail:
 
-Four modes, on the rail:
+*Clipboard* — the list, newest first, with the picture on the row when the entry
+is a picture, and the preview beside it.
 
-*Clipboard* — the list, newest first, with the picture on the row when the
-entry is a picture. "PNG image · 75.4 kB" is the size of something you still
-cannot see.
-
-*Grid* — the same history seen denser: text on cards as well as images, because
+*Cards* — the same history seen denser: text on cards as well as images, because
 most of a clipboard is text and a gallery of only the pictures hides it.
 
-*Screenshots* — the folder, navigated rather than scrolled. A row of years, a
-row of months under it, and only the chosen month is ever loaded. Loading all
-2,700 at once is what used to bring the whole thing down.
+*Starred* — everything you said to keep, wherever it came from. Starring is a
+bookmark and not a move, so the entry also stays exactly where it was, and a
+starred entry is never purged.
 
-*Starred* — everything you said to keep, wherever it came from: a kept licence
-key and a kept screenshot in the same list. Starring is a bookmark and not a
-move, so the entry also stays exactly where it was, and a starred entry is
-never purged. The star is only offered where keeping something means something:
-the folder view is a view of the disk, so a screenshot is starred from the
-clipboard, where it lands when you take it.
-
-Under the preview is what the thing actually is. For a picture that is a short
-block rather than a line — the size in pixels first, then when it arrived, its
-filename, its folder, and a few words of what was read off it — because one
-ellipsised line ran out exactly where the filename began.
+*Screenshots* — the folder, as one wall. Rows are filled to the edge with
+pictures in their own proportions. It used to be a row of years with a row of
+months under it, because loading 2,700 thumbnails at once brought the whole thing
+down. Now it loads the ones you can see.
 
 An image can be popped out into a chromeless floating window that resizes like
 any other and closes on Escape; the list gets out of the way when it does,
 because a layer surface holds the keyboard exclusively.
 
+### When the graphics card leaves
+
+A driver that is reloaded, or a game that takes all the memory there is, ends the
+context the window draws with, and Qt has nothing to say about it except on
+stderr. So magpie reads its own stderr. If the context is gone, or if a window
+was shown and nothing was drawn, the process replaces itself with one that draws
+in software and opens the same tab, search and entry again: about a second. Half
+an hour later, hidden, it tries the card once more.
+
+### Two traps
+
+No Python may run on the render thread. A slot connected directly to
+`frameSwapped` waits for the interpreter lock, the main thread holds it while
+waiting for the render thread, and both are very polite about it for ever.
+Showing and hiding go through queued signals for the same reason.
+
+`BorderImage` drew the corners of the shadow and left out the sides, on the
+graphics card only. Now it is eight ordinary images. The test desktop used to be
+black, and a missing shadow on black looks exactly like a shadow, so there is a
+coloured one now and a check that goes all the way round.
+
 ### Keys
 
 ```
 Super + V           the clipboard
-Super + Shift + V   straight into the screenshot browser
-Escape              close
+Super + Shift + V   straight into the screenshots
+Escape              close; from the big view, back
 Enter               copy and close
 click               select — looking is not choosing; Enter copies
-Up / Down           move; Left / Right too, in the grid
-Page Up / Down      ten rows at a time
-anything else       goes into the filter box
+click beside it     close
+Tab, Shift + Tab    next tab, previous tab
+Up / Down           move; Left / Right too, in the galleries and the big view
+Page Up / Down      a screenful
+Ctrl + Home / End   newest, oldest
+Space               enlarge and back, while the search box is empty
+Ctrl + S            star
+Ctrl + O            open the link, the file or the picture
+Ctrl + Shift + C    copy the path
+Delete              delete, when the caret is at the end; Ctrl + Z brings it back
+anything else       goes into the search box
 ```
 
 Escape and Enter do their work when they are **released**, not when they are
@@ -157,6 +192,11 @@ pressed. Closing on the press hands the keyboard back to the window underneath
 before the key is let go, and that window gets the release — which is how
 pressing Escape to dismiss the clipboard also dismissed the dialog behind it,
 and how Enter left a newline in the editor.
+
+Dragging a picture out works by the window turning transparent and letting the
+pointer through as soon as you leave it, since you cannot drop something on a
+program that is covered. One case does nothing: an X11 program that had the focus
+when the clipboard was opened. Hyprland does not tell it about the drag.
 
 ### The sounds
 
@@ -223,15 +263,16 @@ the password.
 cp systemd/* ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now magpie-watch@text magpie-watch@image magpie-sync.timer
-systemctl --user enable --now magpie-view
+systemctl --user enable --now magpie-window magpie-view
 systemctl --user enable --now magpie-ocr.timer
 ```
 
+`magpie-window` is the clipboard, `magpie-view` the screenshot tool.
 `magpie-watch@text` and `@image` are the two watchers; the timer indexes new
-screenshots and purges the bin, hourly. They are bound to `default.target`
-rather than `graphical-session.target`, because Hyprland here starts outside
-systemd and never activates it — but the user manager does have
-`WAYLAND_DISPLAY`, which is all `wl-paste` needs.
+screenshots and purges the bin, hourly. The two windows hang on
+`graphical-session.target`. The watchers are bound to `default.target`, so that
+they also run where Hyprland is started outside systemd and never activates the
+other one: the user manager has `WAYLAND_DISPLAY`, which is all `wl-paste` needs.
 
 Put `magpie` on `PATH`; it runs straight from the source tree:
 
@@ -256,12 +297,15 @@ magpie search <query>   find clipboard entries by their words
 magpie shots [query]    the screenshot browser — searches what is *in* them too
 magpie stats            what the store holds
 magpie purge            really drop what was deleted long ago
-magpie view [--mode clipboard|grid|screenshots] [--hidden]
+magpie view [--mode clipboard|grid|starred|screenshots] [--hidden]
+magpie doctor           do both processes answer
 ```
 
-The filter box and the command line both go through the same query path, which
-quotes whatever you typed as one FTS5 phrase — a clipboard is mostly URLs,
-paths and command lines, and typing one in must not be read as query syntax.
+The search box and the command line both go through the same query path
+(`search.py`). Every word you type is quoted on its own and matched by its
+beginning, in any order; what you put in quotes stays together. Nothing is ever
+read as FTS5 syntax, because a clipboard is mostly URLs, paths and command lines,
+and those are full of it.
 
 ### Configuring
 
@@ -271,6 +315,7 @@ paths and command lines, and typing one in must not be read as query syntax.
 store = "/mnt/xv/magpie"
 screenshots = "/mnt/xv/Random/Screenshots"
 purge_days = 30
+window = "qml"          # or "gtk", the old one; restart both services after
 ```
 
 A missing or broken file is never fatal. This is the clipboard: a viewer that
