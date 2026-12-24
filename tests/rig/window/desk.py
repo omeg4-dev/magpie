@@ -72,6 +72,7 @@ def say(**what) -> None:
 
 
 def run(script) -> None:
+    program.lean()
     w = program.Window()
     w.frames_seen = Frames(w.win)
     steps = script(w)

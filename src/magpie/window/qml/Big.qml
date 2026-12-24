@@ -24,7 +24,7 @@ Item {
             function mid(i, off) { const end = root.box[i] / Theme.dpr; return k >= 1 ? end : (f[i] - off) + (end - (f[i] - off)) * k }
             x: mid(0, stage.x); y: mid(1, stage.y); width: mid(2, 0); height: mid(3, 0)
             place: "big"; at: ui.big && root.e.image ? ui.at : -1; whole: true; radius: 4; frozen: root.grown < 1
-            Drag_ { at: ui.at; when: true }
+            Drag_ { at: ui.at; when: true; key: pic.key }
         }
     }
     Words { x: Math.max(0, (parent.width - width) / 2); width: Math.min(parent.width, 860); height: parent.height - ui.frame.bar; visible: ui.big && !root.e.image; inset: 32 }

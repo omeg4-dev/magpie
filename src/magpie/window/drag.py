@@ -10,6 +10,7 @@ opening ends it.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui
@@ -24,7 +25,10 @@ def file_for(store: Store, item) -> Path | None:
     known = store.file_for(store.get(item.id))
     if known:
         return Path(known)
-    kind = item.mime.split("/", 1)[-1].split(";")[0].split("+")[0]
+    kind = item.mime.partition("/")[2].partition(";")[0].partition("+")[0].strip().lower()
+    kind = {"jpeg": "jpg"}.get(kind, kind)
+    if not re.fullmatch("[a-z0-9]{1,8}", kind):      # any program can put any type on the clipboard, a path among them
+        kind = "bin"
     folder = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"magpie-drag-{os.getuid()}"
     try:
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -32,7 +36,7 @@ def file_for(store: Store, item) -> Path | None:
             return None
         for old in folder.iterdir():
             old.unlink(missing_ok=True)
-        path = folder / f"picture-{item.id}.{ {'jpeg': 'jpg'}.get(kind, kind) }"
+        path = folder / f"picture-{int(item.id)}.{kind}"
         path.write_bytes(store.file_of(item).read_bytes())
     except OSError:
         return None

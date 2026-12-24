@@ -11,7 +11,7 @@ Item {
     Item {
         x: 8; width: 60; height: parent.height
         Icon { visible: root.row.kind !== "image"; anchors.centerIn: parent; name: root.row.icon || ""; tint: root.chosen ? Theme.c.accent : Theme.c.soft }
-        Pic { rev: root.rev; visible: root.row.kind === "image"; y: 8; width: 60; height: 44; radius: 6; place: root.place; at: root.row.kind === "image" ? root.at : -1 }
+        Pic { id: pic; rev: root.rev; visible: root.row.kind === "image"; y: 8; width: 60; height: 44; radius: 6; place: root.place; at: root.row.kind === "image" ? root.at : -1 }
     }
     Column {
         x: 80; width: root.width - x - (root.row.starred ? 134 : 112); anchors.verticalCenter: parent.verticalCenter; spacing: 2
@@ -37,5 +37,5 @@ Item {
         hint: root.row.starred ? "Remove the star" : "Star"; key: root.chosen ? "Ctrl+S" : ""
         onPressed: ui.star(root.at)
     }
-    Drag_ { at: root.at; when: root.row.kind === "image" }
+    Drag_ { key: pic.key; at: root.at; when: root.row.kind === "image" }
 }

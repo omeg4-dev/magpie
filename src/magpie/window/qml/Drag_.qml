@@ -8,6 +8,5 @@ DragHandler {
     enabled: when
     target: null
     dragThreshold: 10
-    acceptedDevices: PointerDevice.Mouse
     onActiveChanged: if (active) ui.drag(at, key)
 }

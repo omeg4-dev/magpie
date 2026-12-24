@@ -8,7 +8,7 @@ Item {
     readonly property var row: { root.rev; return at >= 0 ? ui.row(at) : ({}) }
     readonly property bool image: row.kind === "image"
     Rectangle { anchors.fill: parent; radius: Theme.boxRadius; color: hover.hovered ? Theme.c.raised : Theme.c.tile }
-    Pic { rev: root.rev; visible: root.image; x: 8; y: 8; width: root.width - 16; height: 160; radius: 6; ground: false; place: root.place; at: root.image ? root.at : -1 }
+    Pic { id: pic; rev: root.rev; visible: root.image; x: 8; y: 8; width: root.width - 16; height: 160; radius: 6; ground: false; place: root.place; at: root.image ? root.at : -1 }
     Item {
         visible: !root.image
         x: 16; y: 14; width: root.width - 32; height: 152; clip: true
@@ -36,5 +36,5 @@ Item {
         hint: root.row.starred ? "Remove the star" : "Star"; key: root.at === ui.at ? "Ctrl+S" : ""
         onPressed: ui.star(root.at)
     }
-    Drag_ { at: root.at; when: root.image }
+    Drag_ { key: pic.key; at: root.at; when: root.image }
 }

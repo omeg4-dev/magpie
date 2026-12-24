@@ -119,17 +119,9 @@ class Door(QtCore.QObject):
         self.window.open(mode if mode in MODES else "clipboard")
 
 
-class TestDoor(Door):
-    @QtCore.Slot(str, result=str)
-    def Probe(self, code: str) -> str:
-        """Only with MAGPIE_TEST: ask the running window anything."""
-        try:
-            return json.dumps(eval(code, {"w": self.window, "ui": self.window.ui, "QtCore": QtCore, "QtGui": QtGui, "time": time}), default=str)  # noqa: S307
-        except Exception as exc:  # noqa: BLE001
-            return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
-
-
 class Window(Hands):
+    door_kind = Door                                 # the tests bring one that also answers questions
+
     def __init__(self, once: str = "") -> None:
         self.app = QtGui.QGuiApplication(["magpie"])
         self.app.setDesktopFileName("magpie")
@@ -137,6 +129,7 @@ class Window(Hands):
         self.once = once
         self.relay = Relay()
         self.ear: Ear | None = None
+        self.screen: QtGui.QScreen = self.app.primaryScreen()    # where it was put; the window itself may still name the last one
         self.up = False                              # on the screen, or on its way there
         self.relay.call.connect(lambda f: f(), QtCore.Qt.ConnectionType.QueuedConnection)
         self.store = Store(load().store)
@@ -164,7 +157,7 @@ class Window(Hands):
         self.pops: list[QtQuick.QQuickWindow] = []
         self.catcher = QtQml.QQmlComponent(self.engine, QtCore.QUrl.fromLocalFile(str(QML / "Catcher.qml")))
         self.pop = QtQml.QQmlComponent(self.engine, QtCore.QUrl.fromLocalFile(str(QML / "Pop.qml")))
-        self.is_open = self.dragging = self.leaving = False
+        self.is_open = self.dragging = self.leaving = self._asked_again = False
         self.frames = self.seen_frames = 0
         self.scales: dict[str, float] = {}
         self._shrink = QtCore.QTimer(singleShot=True, interval=240, timeout=lambda: self._mask(True))
@@ -175,7 +168,7 @@ class Window(Hands):
         self._again = QtCore.QTimer(singleShot=True, interval=AGAIN_MS, timeout=self._try_card)
         self._listen_to_card()
         self._watch()
-        self.app.screenRemoved.connect(lambda *_: self.is_open and self.close())
+        self.app.screenRemoved.connect(self._screen_gone)
         if SOFTWARE:
             self._again.start()
 
@@ -207,6 +200,7 @@ class Window(Hands):
             self.win.setProperty("keys", True)
             self.ui.put(shown=True)
             self._show(True)
+            self._asked_again = False
             self._dead.start()
         elif not self.is_open:                       # it was only being warmed up
             self._place()
@@ -216,6 +210,12 @@ class Window(Hands):
         self._settle.start()
         if not keep:
             sounds.play("open", self.player)
+
+    def _screen_gone(self, screen: QtGui.QScreen) -> None:
+        if self.is_open:
+            self.close()
+        if screen == self.screen:                    # its object is about to be deleted
+            self.screen = self.app.primaryScreen()
 
     def _show(self, on: bool) -> None:
         if on != self.up:
@@ -231,6 +231,7 @@ class Window(Hands):
         dpr = float(focused.get("scale") or 1) if focused else self.scales.get(screen.name(), self.win.devicePixelRatio())
         room = screen.geometry().size()
         self.ui.fit_to((room.width(), room.height()), dpr)
+        self.screen = screen
         self.win.resize(self.ui._large[0] + 2 * frame.SHADOW, self.ui._large[1] + 2 * frame.SHADOW)
         self._put_on(self.win, screen)
         self.win.setProperty("leftGap", (room.width() - self.win.width()) // 8 * 4)
@@ -261,9 +262,9 @@ class Window(Hands):
         """It has arrived: from now on changes may move, and a click beside it closes it."""
         if not self.is_open:
             return
-        screen, dpr = self.win.screen().name(), self.win.devicePixelRatio()
+        screen, dpr = self.screen.name(), self.win.devicePixelRatio()
         self.scales[screen] = dpr
-        room = self.win.screen().geometry().size()
+        room = self.screen.geometry().size()
         self.ui.fit_to((room.width(), room.height()), dpr)
         self.ui.put(settled=True)
         if self.catchers:
@@ -349,7 +350,7 @@ class Window(Hands):
         QtCore.QTimer.singleShot(450, self._warmed)
 
     def _warmed(self) -> None:
-        self.scales[self.win.screen().name()] = self.win.devicePixelRatio()
+        self.scales[self.screen.name()] = self.win.devicePixelRatio()
         if not self.is_open:
             self._show(False)
             self._rest()
@@ -399,8 +400,15 @@ class Window(Hands):
         self.frames += 1
 
     def _nothing_drawn(self) -> None:
-        if self.is_open and self.frames == self.seen_frames:
-            self.fall("nothing was drawn")
+        """A busy computer can keep a frame waiting. So it is asked for once more before the card is given up."""
+        if not self.is_open or self.frames != self.seen_frames:
+            return
+        if not self._asked_again:
+            self._asked_again = True
+            self.win.requestUpdate()
+            self._dead.start()
+            return
+        self.fall("nothing was drawn")
 
     def fall(self, why: str) -> None:
         """Become the same window, drawn in software."""
@@ -472,7 +480,7 @@ class Window(Hands):
         if image is None or image.isNull():
             self.ui.say("This picture cannot be read")
             return
-        room, dpr = self.win.screen().availableGeometry().size(), self.win.devicePixelRatio()
+        room, dpr = self.screen.availableGeometry().size(), self.win.devicePixelRatio()
         size = QtCore.QSizeF(image.width() / dpr, image.height() / dpr)
         most = QtCore.QSizeF(room.width() * 0.7, room.height() * 0.7)
         if size.width() > most.width() or size.height() > most.height():
@@ -481,7 +489,7 @@ class Window(Hands):
         window, key = self.pop.create(self.engine.rootContext()), f"pop-{item.id}-{time.monotonic_ns()}"
         self.ui.pictures.provider.pinned[key] = image
         window.setTitle(Path(item.path).name if item.path else "Picture")
-        window.setScreen(self.win.screen())
+        window.setScreen(self.screen)
         window.resize(max(80, round(size.width())), max(60, round(size.height())))
         window.setProperty("picture", f"image://magpie/made/{key}")
         self.pops.append(window)
@@ -540,7 +548,7 @@ class Window(Hands):
         name = client.bus_name()
         if name is None:
             return True
-        self.door = TestDoor(self) if os.environ.get("MAGPIE_TEST") == "1" else Door(self)
+        self.door = self.door_kind(self)
         self.bus = QtDBus.QDBusConnection.sessionBus()
         self.bus.registerObject(client.PATH, self.door, QtDBus.QDBusConnection.RegisterOption.ExportAllSlots)
         for _ in range(40):                          # the one this process was a moment ago may not have hung up yet
@@ -550,11 +558,20 @@ class Window(Hands):
         return False
 
 
+def lean() -> None:
+    try:
+        # Every thread that decodes pictures would get a heap of its own and never give it back: 150 MB after a long scroll.
+        ctypes.CDLL("libc.so.6").mallopt(-8, 2)      # M_ARENA_MAX
+    except (OSError, AttributeError):
+        pass
+
+
 def main(argv: list[str]) -> int:
     if client.setting() != "qml":
         print("magpie: the config asks for the old window", file=sys.stderr)
         return DONE
     once = argv[argv.index("--once") + 1] if "--once" in argv[:-1] else ""
+    lean()
     sys.setswitchinterval(0.0005)                    # a frame waits this long at most for a thread that computes
     form = QtGui.QSurfaceFormat.defaultFormat()
     form.setOption(QtGui.QSurfaceFormat.FormatOption.ResetNotification)

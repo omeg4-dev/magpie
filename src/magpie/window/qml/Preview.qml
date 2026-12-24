@@ -16,12 +16,12 @@ Item {
             anchors { fill: parent; margins: 24 }
             visible: root.e.image === true
             readonly property var box: { root.e; return root.visible ? ui.fit(ui.at, Math.round(width * Theme.dpr), Math.round(height * Theme.dpr)) : [0, 0, 0, 0] }
-            Pic {
+            Pic { id: pic;
                 x: room.box[0] / Theme.dpr; y: room.box[1] / Theme.dpr; width: room.box[2] / Theme.dpr; height: room.box[3] / Theme.dpr
                 place: "preview"; at: room.visible && root.visible ? ui.at : -1; whole: true
                 TapHandler { onTapped: ui.setBig(true) }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
-                Drag_ { at: ui.at; when: true }
+                Drag_ { key: pic.key; at: ui.at; when: true }
             }
         }
     }

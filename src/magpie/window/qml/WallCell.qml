@@ -6,7 +6,7 @@ Item {
     property int at: -1
     property int rev: -1
     readonly property var row: { root.rev; return at >= 0 ? ui.row(at) : ({}) }
-    Pic { rev: root.rev; anchors.fill: parent; place: root.place; at: root.at; frozen: sheet.morph < 1 }
+    Pic { id: pic; rev: root.rev; anchors.fill: parent; place: root.place; at: root.at; frozen: sheet.morph < 1 }
     Rectangle { anchors.fill: parent; radius: Theme.tileRadius; color: "transparent"; border { width: 2; color: Theme.c.soft } visible: hover.hovered && root.at !== ui.at }
     Rectangle {
         visible: root.row.starred === true
@@ -15,6 +15,6 @@ Item {
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { onTapped: { ui.select(root.at); sheet.opened(root.at) } }
-    Drag_ { at: root.at; when: true }
+    Drag_ { key: pic.key; at: root.at; when: true }
     property Item sheet: root.parent && root.parent.parent ? root.parent.parent.parent : null
 }
