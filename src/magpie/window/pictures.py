@@ -13,6 +13,7 @@ import os
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
@@ -87,14 +88,23 @@ def icon(name: str, colour: str, side: str) -> QtGui.QImage:
     return image
 
 
-def shadow(radius: int, spread: int) -> QtGui.QImage:
-    """The shadow of a rounded card, to be stretched between its corners."""
-    side = 2 * (spread * 2 + radius) + 2
+@lru_cache(maxsize=4)
+def _shadow(radius: int, spread: int) -> Image.Image:
+    corner = spread * 2 + radius
+    side = 2 * corner + 2
     im = Image.new("L", (side, side), 0)
     ImageDraw.Draw(im).rounded_rectangle((spread, spread, side - spread - 1, side - spread - 1), radius, fill=110)
     im = im.filter(ImageFilter.GaussianBlur(spread / 2.6))
     black = Image.new("L", im.size, 0)
-    return _qimage(Image.merge("RGBA", (black, black, black, im)))
+    return Image.merge("RGBA", (black, black, black, im))
+
+
+def shadow(radius: int, spread: int, column: int, row: int) -> QtGui.QImage:
+    """One of the pieces of a rounded card's shadow: a corner, or one line of a side, to be stretched between two corners."""
+    c = spread * 2 + radius
+    cut = [(0, c), (c, c + 1), (c + 2, 2 * c + 2)]
+    (left, right), (top, bottom) = cut[column], cut[row]
+    return _qimage(_shadow(radius, spread).crop((left, top, right, bottom)))
 
 
 def _qimage(im: Image.Image) -> QtGui.QImage:

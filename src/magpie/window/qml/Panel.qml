@@ -24,13 +24,7 @@ Item {
         const p = sheet.mapToItem(big, 0, 0)
         big.open([p.x + sheet.bleed + sheet.place(ui.at, 0), p.y + sheet.place(ui.at, 1) - sheet.shownY, sheet.place(ui.at, 2), sheet.place(ui.at, 3)])
     }
-    BorderImage {
-        readonly property int r: Theme.cardRadius
-        readonly property int s: root.f.shadow
-        x: card.x - s; y: card.y - s + 6; width: card.width + 2 * s; height: card.height + 2 * s
-        source: "image://magpie/shadow/" + r + "/" + s
-        border { left: 2 * s + r; right: 2 * s + r; top: 2 * s + r; bottom: 2 * s + r }
-    }
+    Shadow { x: card.x - spread; y: card.y - spread + 8; width: card.width + 2 * spread; height: card.height + 2 * spread; radius: Theme.cardRadius; spread: root.f.shadow }
     Rectangle {
         id: card
         objectName: "card"

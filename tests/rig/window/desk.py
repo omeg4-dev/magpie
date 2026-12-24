@@ -21,7 +21,7 @@ faulthandler.dump_traceback_later(float(os.environ.get("RIG_LIMIT", "75")), exit
 OUT, now = os.environ["RIG_OUT"], time.perf_counter
 
 from magpie.window import app as program  # noqa: E402
-from PySide6 import QtCore, QtGui  # noqa: E402
+from PySide6 import QtCore, QtGui, QtQml  # noqa: E402
 
 DIRECT = QtCore.Qt.ConnectionType.DirectConnection
 
@@ -59,6 +59,28 @@ def keys(w, *names: str) -> None:
             code = getattr(K, "Key_" + key)
             text = "" if held or code >= K.Key_Escape else " " if key == "Space" else key.lower()
             QtCore.QCoreApplication.postEvent(w.win, QtGui.QKeyEvent(kind, code, held, text))
+
+
+DESKTOP = b"""
+import QtQuick
+import QtQuick.Window
+import org.kde.layershell 1.0 as LayerShell
+Window {
+    width: 2048; height: 1152; visible: true; color: "#3a4a52"
+    LayerShell.Window.scope: "desktop"
+    LayerShell.Window.layer: LayerShell.Window.LayerBackground
+    LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
+    LayerShell.Window.exclusionZone: -1
+    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+}
+"""
+
+
+def ground(w) -> None:
+    """A coloured desktop. The nested Hyprland draws none, and a shadow on black cannot be seen."""
+    component = QtQml.QQmlComponent(w.engine)
+    component.setData(DESKTOP, QtCore.QUrl())
+    w.desktop = component.create()
 
 
 def grab(name: str) -> str:
