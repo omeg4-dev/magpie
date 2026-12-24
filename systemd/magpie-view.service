@@ -1,24 +1,25 @@
 [Unit]
-# Builds the window once at login and then waits, hidden. Super+V after this
-# is a message to a process that is already running with the store open and
-# GTK started — the difference between appearing and launching.
-Description=Keep the magpie window warm
-PartOf=default.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
+# The screenshot tool, warm, so that a key press finds it running. The
+# clipboard window is a process of its own (magpie-window.service); this one
+# only passes `view` on, and builds the old window if the config asks for it.
+Description=Keep the magpie screenshot tool warm
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=20
 
 [Service]
 Type=simple
-# GTK would pick Vulkan. Here GL uploads a freshly painted arrow about twice as
-# fast, which is the difference between an arrow that follows the hand and one
-# that comes after it.
+# GL draws the screenshot editor's arrows about twice as fast as Vulkan here.
 Environment=GSK_RENDERER=gl
 ExecStart=%h/.local/bin/magpie view --hidden
-# on-failure, not always: a second `magpie view --hidden` hands its
-# request to the instance already running and exits cleanly, and
-# restarting that is a loop into the start limit.
+# Started before the compositor was up, the daemon used to exit cleanly and
+# stay dead, and every Super+V then cold-started Python and GTK. It now exits
+# non-zero without a display, and this restarts it until there is one.
+# on-failure, not always: a second `magpie view --hidden` hands its request to
+# the instance already running and exits cleanly; restarting that is a loop.
 Restart=on-failure
-RestartSec=3
+RestartSec=1
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

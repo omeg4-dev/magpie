@@ -1,0 +1,22 @@
+[Unit]
+# The clipboard window (Qt Quick), hidden until Super+V. A process of its own:
+# the screenshot tool in magpie-view.service lives on if this one dies, and
+# the other way round.
+Description=Keep the magpie window ready
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/magpie window
+# 75 means "not me": the config asks for the old GTK window, or another one
+# has the name already. Everything else is a reason to come back.
+Restart=always
+RestartPreventExitStatus=75
+SuccessExitStatus=75
+RestartSec=1
+
+[Install]
+WantedBy=graphical-session.target

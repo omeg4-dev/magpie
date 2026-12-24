@@ -321,6 +321,7 @@ class Window(Hands):
         if self.is_open or self.up:
             return
         if self._ahead is None:
+            self.ui.refresh()
             state = (self.ui._data, self.ui._look, self.ui.shelf._seen, self.ui._dpr, self.ui._large)
             if state == self._ready_for:
                 return
@@ -380,8 +381,9 @@ class Window(Hands):
 
     def _look_again(self) -> None:
         self._keep_watching()
-        self.ui.refresh()
-        self._prepare.start()
+        if self.is_open:
+            self.ui.refresh()
+        self._prepare.start()                        # hidden: once the writing has stopped, however much there is
 
     def _dress(self) -> None:
         self._keep_watching()                        # the file was replaced, not written

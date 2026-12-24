@@ -1,0 +1,6 @@
+[Unit]
+Description=Check that the magpie processes are alive
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/magpie doctor
