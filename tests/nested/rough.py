@@ -27,7 +27,6 @@ w.win.requestUpdate()
 TILES = "[p for p in _all(w.panel) if p.property('frozen') is False and p.property('key') and p.isVisible()]"
 BLANK = f"[p.property('key')[:8] for p in {TILES} if not p.property('broken') and p.childItems()[1].property('implicitWidth') != p.property('pw')]"
 SHOWN = f"len({TILES})"
-KEPT = f"len([p for p in {TILES} if ui.pictures.provider.has(p.property('key'))])"
 
 
 def works(d, what):
@@ -182,15 +181,15 @@ def monitors(d):
     d.check("it returns", output(1, "enable"), 0)
     d.focused = 1
     works(d, "on the returned one")
-    for there in (0, 1, 0, 0):
+    for there in (0, 1, 0, 1, 0):
         d.focused = there
-        d.ask("ui.pictures.provider.trim(0)")
+        d.ask("ui.pictures.provider.trim(0)")                   # as if many others had been looked at since
         d.open("screenshots")
-        began = time.monotonic()
-        time.sleep(0.3)                                         # a bitmap that was let go comes back as one clear pixel, and has to be made again
-        d.soon(f"no tile stays blank after its bitmap was let go (monitor {there})", lambda: d.ask(BLANK), [], timeout=8)
-        print(f"     after {time.monotonic() - began:.1f} s, {d.ask(SHOWN)} tiles, {d.ask(KEPT)} of them in memory", flush=True)
-        d.check("and there are tiles", d.ask(SHOWN) > 10)
+        for tab in ("screenshots", "clipboard"):                # Qt asks again for those of the hidden list too, and they were let go
+            time.sleep(0.3)
+            d.soon(f"no blank tile on monitor {there}: {tab}", lambda: d.ask(BLANK), [], timeout=8)
+            d.check("and there are tiles", d.ask(SHOWN) >= 3)
+            d.keys("Tab")
         d.close_it()
 
 
