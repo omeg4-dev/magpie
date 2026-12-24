@@ -176,6 +176,14 @@ def monitors(d):
     d.check("it returns", output(1, "enable"), 0)
     d.focused = 1
     works(d, "on the returned one")
+    for there in (0, 1, 0):
+        d.focused = there
+        d.ask("ui.pictures.provider.trim(0)")
+        d.open("screenshots")
+        time.sleep(0.8)
+        empty = d.ask("[p.property('key')[:8] for p in _all(w.panel) if p.property('frozen') is False and p.property('key') and not ui.pictures.provider.has(p.property('key'))]")
+        d.check(f"pictures that were let go are fetched again (monitor {there})", empty, [])
+        d.close_it()
 
 
 def main(names):

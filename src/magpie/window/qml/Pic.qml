@@ -31,6 +31,7 @@ Item {
     onRevChanged: ask()
     Connections {
         target: ui
+        function onGone(key) { if (key === root.key) { image.source = ""; root.ask() } }
         function onReady(key, url) { if (key === root.key) { root.broken = url === ""; image.source = url; if (url) root.arrived() } }
     }
     Rectangle { anchors.fill: parent; visible: root.ground; radius: root.radius; color: Theme.c.tile }

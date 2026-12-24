@@ -53,6 +53,7 @@ class Bridge(QtCore.QObject):
     bigChanged = Signal()
     toastChanged = Signal()
     ready = Signal(str, str)
+    gone = Signal(str)
     _coloured = Signal(int, object)
     _measured = Signal()
 
@@ -62,6 +63,7 @@ class Bridge(QtCore.QObject):
         self.shelf, self.store = Shelf(store), store
         self.sizes, self.pictures = sizes or Sizes(), pictures or Pictures()
         self.pictures.ready.connect(self.ready)
+        self.pictures.gone.connect(self.gone, QtCore.Qt.ConnectionType.QueuedConnection)
         self._coloured.connect(self._take_colours, QtCore.Qt.ConnectionType.QueuedConnection)
         self._measured.connect(self._sized, QtCore.Qt.ConnectionType.QueuedConnection)
         self._theme = roles(DEFAULTS)

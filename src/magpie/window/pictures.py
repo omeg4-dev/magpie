@@ -40,6 +40,7 @@ class Provider(QtQuick.QQuickImageProvider):
         self.lock = threading.Lock()
         self.weight = 0
         self.pinned: dict[str, QtGui.QImage] = {}   # those in windows of their own
+        self.missed = lambda key: None
 
     def requestImage(self, name, _size, _wanted):
         what, _, rest = name.partition("/")
@@ -48,7 +49,13 @@ class Provider(QtQuick.QQuickImageProvider):
         if what == "shadow":
             return shadow(*map(int, rest.split("/")))
         with self.lock:
-            return self.pinned.get(rest) or self.kept.get(rest) or QtGui.QImage()
+            image = self.pinned.get(rest) or self.kept.get(rest)
+        if image is None:
+            # Qt asks again when a window comes to a monitor of another scale, and by then it may have been let go.
+            self.missed(rest)
+            image = QtGui.QImage(1, 1, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+        return image
 
     def has(self, key: str) -> bool:
         with self.lock:
@@ -140,12 +147,14 @@ def _open(path: Path, mime: str, room: tuple[int, int]) -> Image.Image:
 
 class Pictures(QtCore.QObject):
     ready = QtCore.Signal(str, str)                 # key, url ("" when the picture cannot be read)
+    gone = QtCore.Signal(str)                       # key: it was shown, but is not in memory any more
     _made = QtCore.Signal(str, object)
 
     def __init__(self, root: Path | None = None, workers: int = 6) -> None:
         super().__init__()
         self.root = root or folder()
         self.provider = Provider()
+        self.provider.missed = self.gone.emit
         self.pool = ThreadPoolExecutor(workers, "pictures")
         self.wanted: dict[str, str] = {}            # which picture each place on the screen waits for
         self.broken: set[str] = set()
