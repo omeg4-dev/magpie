@@ -25,7 +25,9 @@ STORED = (1400, 360)            # the copy on disk is at most this large
 DISK = 280_000_000
 MEMORY = 56_000_000
 ICONS = Path(__file__).with_name("qml") / "icons"
-Image.MAX_IMAGE_PIXELS = None   # they are the user's own pictures
+NAMES = frozenset(p.stem for p in ICONS.glob("*.svg"))
+LARGEST = 100_000_000           # pixels. A copied picture can come from any website, and a tiny file can unpack to gigabytes
+Image.MAX_IMAGE_PIXELS = LARGEST
 
 
 def folder() -> Path:
@@ -81,6 +83,8 @@ class Provider(QtQuick.QQuickImageProvider):
 def icon(name: str, colour: str, side: str) -> QtGui.QImage:
     image = QtGui.QImage(int(side), int(side), QtGui.QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(0)
+    if name not in NAMES:
+        return image
     drawing = (ICONS / f"{name}.svg").read_text().replace("currentColor", f"#{colour}")
     painter = QtGui.QPainter(image)
     QtSvg.QSvgRenderer(QtCore.QByteArray(drawing.encode())).render(painter)
@@ -146,6 +150,8 @@ def _open(path: Path, mime: str, room: tuple[int, int]) -> Image.Image:
         painter.end()
         return Image.frombytes("RGBA", (image.width(), image.height()), bytes(image.constBits()), "raw", "RGBA", image.bytesPerLine())
     im = Image.open(path)
+    if im.width * im.height > LARGEST:
+        raise OSError("too large to show")
     im.load()
     if im.getexif().get(0x0112, 1) != 1:
         im = ImageOps.exif_transpose(im)

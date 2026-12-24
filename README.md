@@ -200,7 +200,7 @@ answers and the sandbox is ignored in silence. *(The pictures here are planted. 
 ## ✅ Tests
 
 ```sh
-python -m pytest                  # 801 passed
+python -m pytest                  # 809 passed
 tests/rig/up.sh                   # a nested Hyprland, for what only a real screen can tell
 tests/rig/run.sh bench.py         # the screenshot tool in there: sharpness and redraw times
 tests/rig/window/run.sh bench.py  # the clipboard, the same way

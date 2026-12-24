@@ -229,8 +229,7 @@ class Bridge(QtCore.QObject):
         look = kinds.look(text)
         row["kind"] = look.kind
         if look.kind == "link":
-            rest = text.strip().partition("://")[2] or text.strip()
-            row.update(icon="link", title=look.title, sub=rest.partition("/")[2] and "/" + rest.partition("/")[2] or text.strip(), subMono=True, body=text.strip())
+            row.update(icon="link", title=text.strip() if kind == "list" else look.title, body=text.strip())
         elif look.kind == "path":
             row.update(icon="file", title=look.title, sub=str(Path(text.strip()).parent), mono=True, subMono=True, body=text.strip())
         elif look.kind == "code":
@@ -241,9 +240,10 @@ class Bridge(QtCore.QObject):
         else:
             row.update(title=" ".join(text[:400].split()) or "Blank", body=text[:420].strip() if kind == "cards" else "")
         if self.shelf.query and kind == "list":
-            spot, marks = search.snippet(text, self.shelf.query, 96 if look.kind == "sentence" else 52)
+            whole = look.kind in ("sentence", "link")           # two lines of one text, not a title and what belongs to it
+            spot, marks = search.snippet(text, self.shelf.query, {"sentence": 84, "link": 72}.get(look.kind, 52))
             shown = words.marked(spot, marks, self._theme["mark"], self._theme["onMark"])
-            if look.kind == "sentence":
+            if whole:
                 row.update(title=shown, html=True)
             elif marks and not search.marks(row["title"], self.shelf.query, every=False):
                 row.update(sub=shown, subHtml=True)

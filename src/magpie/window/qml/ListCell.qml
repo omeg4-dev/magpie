@@ -14,11 +14,12 @@ Item {
         Pic { id: pic; rev: root.rev; visible: root.row.kind === "image"; y: 8; width: 60; height: 44; radius: 6; place: root.place; at: root.row.kind === "image" ? root.at : -1 }
     }
     Column {
-        x: 80; width: root.width - x - (root.row.starred ? 134 : 112); anchors.verticalCenter: parent.verticalCenter; spacing: 2
+        x: 80; width: root.width - x - (root.row.kind === "link" ? Math.ceil(time.width) + 30 : 112) - (root.row.starred ? 22 : 0); anchors.verticalCenter: parent.verticalCenter; spacing: 2
         Label {
             width: parent.width; text: root.row.title || ""; code: root.row.mono === true
             textFormat: root.row.html ? Text.RichText : Text.PlainText
-            wrapMode: root.row.kind === "sentence" ? Text.Wrap : Text.NoWrap; maximumLineCount: root.row.kind === "sentence" ? 2 : 1
+            readonly property bool link: root.row.kind === "link"
+            wrapMode: link ? Text.WrapAnywhere : root.row.kind === "sentence" ? Text.Wrap : Text.NoWrap; maximumLineCount: link || root.row.kind === "sentence" ? 2 : 1
         }
         Label {
             width: parent.width; visible: text !== ""; text: root.row.sub || ""; code: root.row.subMono === true; font.pixelSize: Theme.small; color: Theme.c.soft
