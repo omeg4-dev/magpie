@@ -49,6 +49,7 @@ class Stage:
 
     def give(self, shot, url: str) -> None:
         self.shot, self.dpr = shot, shot.pw / max(1, self.screen.geometry().width())
+        self.win.setProperty("arrived", False)       # before the picture: nothing of ours may be in the first frame
         self.win.setProperty("dpr", self.dpr)
         self.win.setProperty("picture", url)
 
