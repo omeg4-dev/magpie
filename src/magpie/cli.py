@@ -98,19 +98,25 @@ def alive(run=None) -> bool:
 
 
 def cmd_doctor(config: Config, argv: list[str], run=None) -> int:
-    """The instant Super+V depends on processes that are already running: the window, and the screenshot tool.
+    """The instant Super+V and the instant Print key depend on processes that are already running.
 
     If one is not, say so once and start it: the next press is then fast again
-    instead of being the slow cold start nobody asked for.
+    instead of being the slow cold start nobody asked for. The GTK process is
+    only one of them while the config asks for one of its two halves.
     """
     import subprocess
 
+    from .snap import client as snap
     from .window import client
 
     run = run or subprocess.run
-    checks = [("Magpie", "magpie-view", alive)]
+    checks = []
+    if client.setting(config) == "gtk" or snap.setting(config) == "gtk":
+        checks.append(("Magpie", "magpie-view", alive))
     if client.setting(config) == "qml":
         checks.append(("Magpie's window", "magpie-window", client.answers))
+    if snap.setting(config) == "qml":
+        checks.append(("The screenshot tool", "magpie-shot", snap.answers))
     well = True
     for name, unit, answers in checks:
         if answers(run):

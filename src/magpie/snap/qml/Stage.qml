@@ -13,6 +13,7 @@ Window {
     property bool arrived: false        // the untouched screen has been on the monitor
     property bool active: false         // the picture is edited here
     property bool leaving: false        // the desktop is free again, the rest fades out
+    property bool dropped: false        // Esc: the cut-out goes too, instead of flying
     property alias holder: holder
     readonly property bool choosing: snap.phase === "choose"
     readonly property var view: active && holder.children.length ? holder.children[0].view : null
@@ -55,6 +56,12 @@ Window {
             index: stage.index
             visible: stage.choosing && stage.picture !== ""
         }
-        Item { id: holder; objectName: "holder"; anchors.fill: parent; visible: stage.active }
+        Item {
+            id: holder; objectName: "holder"
+            anchors.fill: parent
+            visible: stage.active
+            opacity: stage.dropped ? 0 : 1
+            Behavior on opacity { enabled: stage.dropped && ui.motion; NumberAnimation { duration: 90 } }
+        }
     }
 }

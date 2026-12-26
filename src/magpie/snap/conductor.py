@@ -124,11 +124,15 @@ class Conductor(QtCore.QObject):
         # By name: PySide cannot hand over a property whose type was made in QML.
         self.view = self.editor.findChild(QtQuick.QQuickItem, "view")
         self._put_editor(self.stages[0])
-        self.app.screenAdded.connect(lambda _s: self._screens())
+        self._again = QtCore.QTimer(self, singleShot=True, interval=150)
+        self._again.timeout.connect(self._screens)
+        self.app.screenAdded.connect(lambda _s: self._again.start())
         self.app.screenRemoved.connect(lambda _s: self._screens())
 
     def make_stages(self) -> None:
         self.stages = [Stage(self, screen, n) for n, screen in enumerate(self.app.screens())]
+        for stage in self.stages:                    # another mode or scale: a surface keeps the one it was made for
+            stage.screen.geometryChanged.connect(lambda *_a: self._again.start())
 
     def _screens(self) -> None:
         """A monitor came or went. What is open belongs to a desktop that no longer exists."""
@@ -143,6 +147,7 @@ class Conductor(QtCore.QObject):
         if self.app.screens():
             self.make_stages()
             self._put_editor(self.stages[0])
+            self.warm()
 
     def _put_editor(self, stage: Stage) -> None:
         if self.editor.property("stage") is not stage.win or self.editor.parentItem() is None:
@@ -173,20 +178,28 @@ class Conductor(QtCore.QObject):
             return
         if self._phase in ("grab", "edit"):
             return
-        if self._phase == "leave" or self._hide.isActive():
-            self._gone()
+        ours = any(stage.up for stage in self.stages)
+        if ours:
+            self._gone()                             # the last one was still on its way out
+        ours = self.finish.hide_now() or ours
+        self.mode, self.turn = mode, self.turn + 1
+        self._set("grab")
+        if ours:                                     # hiding goes through Qt's loop, see Relay; the grab has to come after it
+            QtCore.QTimer.singleShot(0, lambda turn=self.turn: turn == self.turn and self._try(mode, flag == "now", True))
+        else:
+            self._try(mode, flag == "now", False)
+
+    def _try(self, mode: str, now: bool, ours: bool) -> None:
         try:
-            self._start(mode, flag == "now")
+            if ours:
+                self.app.sync()                      # the desktop has to have heard of it before it is asked for a picture
+            self._start(mode, now)
         except Exception as error:                   # noqa: BLE001 - whatever it was, the key must work next time
             traceback.print_exc()
             self._abandon()
             alarm("Screenshot failed", str(error))
 
     def _start(self, mode: str, now: bool) -> None:
-        self.mode, self.turn = mode, self.turn + 1
-        self._set("grab")
-        if self.finish.hide_now():
-            self.app.sync()                          # the desktop has to have heard of it before it is asked for a picture
         self.look.move(load().shot_animation and animations_on())
         self.shots = self.source.grab()
         if not self.shots:
@@ -256,6 +269,7 @@ class Conductor(QtCore.QObject):
             return
         for stage in self.stages:
             self._let_go(stage)
+            stage.win.setProperty("dropped", True)
         self._set("leave")
         self._hide.start(100 if self.look._motion else 0)
 
@@ -281,7 +295,7 @@ class Conductor(QtCore.QObject):
         for stage in self.stages:
             stage.show(False)
             stage.listen(False)
-            for name, value in (("picture", ""), ("leaving", False), ("active", False)):
+            for name, value in (("picture", ""), ("leaving", False), ("dropped", False), ("active", False)):
                 stage.win.setProperty(name, value)
             stage.shot = None
         self.choose.disarm()

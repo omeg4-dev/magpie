@@ -1,0 +1,22 @@
+[Unit]
+# The screenshot tool (Qt Quick), hidden until a Print key. A process of its
+# own, like the clipboard window. Without it a key press still gives a
+# screenshot, only slower: `magpie shot` starts it, or the old GTK tool.
+Description=Keep the magpie screenshot tool ready
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/magpie snap
+# 75 means "not me": the config asks for the old GTK tool, or another one has
+# the name already. Everything else is a reason to come back.
+Restart=always
+RestartPreventExitStatus=75
+SuccessExitStatus=75
+RestartSec=1
+
+[Install]
+WantedBy=graphical-session.target
