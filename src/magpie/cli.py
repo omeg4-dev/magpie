@@ -75,6 +75,13 @@ def cmd_window(config: Config, argv: list[str]) -> int:
     return window(argv)
 
 
+def cmd_snap(config: Config, argv: list[str]) -> int:
+    """The process behind the screenshots. Its service starts it; `magpie shot` is what you want."""
+    from .snap.app import main as snap
+
+    return snap(argv)
+
+
 def alive(run=None) -> bool:
     """Whether something answers on the session bus as the resident magpie."""
     import subprocess
@@ -287,6 +294,7 @@ def _line(entry) -> None:
 COMMANDS = {
     "view": cmd_view,
     "window": cmd_window,
+    "snap": cmd_snap,
     "shot": cmd_shot,
     "doctor": cmd_doctor,
     "store": cmd_store,

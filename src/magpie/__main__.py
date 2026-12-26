@@ -13,6 +13,12 @@ if sys.argv[1:2] == ["view"]:
     code = view(sys.argv[2:])
     if code is not None:
         sys.exit(code)
+if sys.argv[1:2] == ["shot"]:
+    from .snap.client import shot
+
+    code = shot(sys.argv[2:])
+    if code is not None:
+        sys.exit(code)
 if wanted(sys.argv[1:]):
     ensure_preloaded()
 

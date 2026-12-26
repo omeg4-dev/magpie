@@ -45,6 +45,12 @@ class Config:
     #: "qml", or "gtk" for the window from before v0.4.0.
     window: str = "qml"
 
+    #: "qml", or "gtk" for the screenshot tool from before v0.5.0.
+    shot: str = "qml"
+
+    #: The shutter click when a screenshot is saved.
+    shot_sound: bool = True
+
     #: How long a deleted entry stays recoverable.
     purge_days: int = 30
 
