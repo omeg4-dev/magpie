@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>loading</title>
+<style>body{margin:0;background:#313338;color:#ddd;font:16px sans-serif;height:100vh}textarea{display:block;width:90%;height:90px;margin:10px auto}</style>
+<textarea id="t"></textarea><p>Drop or paste a picture here.</p>
+<script>
+// Says in its title what it was given, so that a check can read it from the compositor.
+let n = 0;
+const who = location.hash.slice(1);
+const say = (o) => { document.title = who + " " + JSON.stringify(o); };
+async function look(f) {
+  const bytes = await f.arrayBuffer();
+  const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].slice(0, 6).map(b => b.toString(16).padStart(2, "0")).join("");
+  let size = [0, 0];
+  try { const b = await createImageBitmap(f); size = [b.width, b.height]; } catch (e) {}
+  return [f.name, f.size, f.type, ...size, sha];
+}
+async function got(kind, data) {
+  const files = [...data.files], types = [...data.types], text = data.getData("text/plain").slice(0, 80);
+  const seq = ++n;
+  say({ n: seq, kind, files: files.length, items: await Promise.all(files.map(look)), types, text });
+}
+for (const e of ["dragenter", "dragover"]) document.addEventListener(e, ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
+document.addEventListener("drop", ev => { ev.preventDefault(); got("drop", ev.dataTransfer); });
+document.addEventListener("paste", ev => {
+  got("paste", ev.clipboardData);
+  if (ev.target.id === "t") setTimeout(() => say({ n: ++n, kind: "field", value: t.value.slice(0, 120), length: t.value.length }), 300);
+});
+say({ n: 0, kind: "ready" });
+</script>

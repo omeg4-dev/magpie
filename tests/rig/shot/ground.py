@@ -53,5 +53,16 @@ for n, screen in enumerate(app.screens()):
 for n in range(int(os.environ.get("RIG_WINDOWS", "3"))):
     win = front.createWithInitialProperties({"n": n})
     kept.append(win)
-QtCore.QTimer.singleShot(500, lambda: (print("ready", flush=True)))
+asked = QtCore.QTimer(interval=50)
+
+
+def look():
+    """Ready when every window is really on the screen; on a busy machine that takes longer than any fixed wait."""
+    if all(win.isExposed() for win in kept):
+        asked.stop()
+        QtCore.QTimer.singleShot(500, lambda: print("ready", flush=True))
+
+
+asked.timeout.connect(look)
+asked.start()
 sys.exit(app.exec())

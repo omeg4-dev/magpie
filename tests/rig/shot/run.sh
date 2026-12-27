@@ -37,7 +37,7 @@ done
 export PATH="$S/bin:$PATH" RIG_CALLS="$S/calls"
 unset LD_PRELOAD
 if [ -z "${RIG_BARE:-}" ]; then
-  coproc GROUND { python3 "$HERE/ground.py" 2>/dev/null; }
+  coproc GROUND { exec python3 "$HERE/ground.py" 2>/dev/null; }
   trap 'kill "$GROUND_PID" 2>/dev/null || true' EXIT
   read -r -t 8 _ <&"${GROUND[0]}" || echo "the invented desktop did not come up"
 fi
