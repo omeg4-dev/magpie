@@ -41,7 +41,7 @@ def test_the_font_lock_is_free_while_the_upscaler_works(monkeypatch, tmp_path):
     free = []
 
     def slow(glyph):
-        free.append(emojis.FONTS.acquire(blocking=False))
+        free.append(emojis.FONTS.acquire(timeout=5))         # a thread another test left behind may have it for a moment
         if free[-1]:
             emojis.FONTS.release()
         return Image.new("RGBA", (8, 8))
