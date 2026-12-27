@@ -7,7 +7,7 @@
 Two small residents of a Wayland desktop. One remembers what you copied.
 The other makes the pictures it ends up remembering.
 
-<img src="docs/shot.gif" width="760" alt="Dragging a region, drawing a curved red arrow and a circle in one movement each, saving">
+<img src="docs/shot.gif" width="760" alt="The frame jumping from window to window, dragging a region, the tools sliding out beside it, a red arrow, a word, and the saved picture flying into the corner">
 
 </div>
 
@@ -21,9 +21,14 @@ Super + Print   the focused monitor
 Alt + Print     every monitor in one picture
 ```
 
-The screen freezes the instant the key goes down, because nothing has to start. Let go of the
-region and the editor is standing over it. **Enter** saves: to a file, to the clipboard and into
-the store, with a notification to open or upload it. **Escape** pretends none of this happened.
+The screen freezes where it is. A frame jumps from window to window under the pointer, or you drag
+your own, and it stays right there with the tools beside it, so there is no editor to travel to.
+**Enter** and the picture hops into the corner: already on the clipboard, then a file and an entry in
+the store. From that little card you can drag it into another program or upload it. **Escape**
+pretends none of this happened.
+
+While choosing: **Space** moves the frame, the arrow keys nudge it, **C** copies the colour under the
+pointer, **Enter** takes the whole monitor. After letting go, its edges can still be pulled.
 
 ### The arrow
 
@@ -69,17 +74,58 @@ files in `~/.local/share/magpie-fonts/` and whatever is there shows up in the pi
 
 ### Sharp, and not late
 
-On a monitor at 125 % the old editor showed your screenshot slightly out of focus, which is a poor
-trait in a tool for pointing at details. Now one pixel of the picture is one pixel of the screen
-whenever it fits, and the frame is drawn by the graphics card.
+One pixel of the picture is one pixel of the screen, also at 125 %. The tool is drawn by Qt Quick
+and waits, hidden, in a process of its own, `magpie-shot`, so a key press has nothing to start.
 
-| | Old editor | v0.3.0 |
+| | Old tool (GTK) | v0.5.0 |
 |---|---|---|
-| Contrast left in a one-pixel pattern at 125 % | 7–9 % | 100 % |
-| Redraw while dragging an arrow, median | 9.6 ms | 1.8 ms |
-| Worst redraw while dragging a blur | 57 ms | 3.8 ms |
+| Key to frozen screen, median | 158 ms | 23 ms |
+| Enter until the desktop is yours again | 13 ms | 5 ms |
+| Enter until the whole monitor can be pasted | 154 ms | 20 ms |
 
-*(2560×1440, ten marks already on it, one particular desktop. Yours will differ, but in the same direction.)*
+*(Medians on a 2560×1440 monitor at 180 Hz with an RTX 4060, measured from outside in a nested Hyprland. When nothing has
+moved for some seconds the graphics card sleeps, and the first press takes about 55 ms.)*
+
+### Keys in Hyprland
+
+The plain way is a command:
+
+```lua
+hl.bind("CTRL + Print",  hl.dsp.exec_cmd("magpie shot region"))
+hl.bind("SUPER + Print", hl.dsp.exec_cmd("magpie shot monitor"))
+hl.bind("ALT + Print",   hl.dsp.exec_cmd("magpie shot all"))
+```
+
+The quick way tells the running process directly and keeps the command as a safety net. The number
+makes the two count as one press:
+
+```lua
+local press = os.time() * 10
+for key, mode in pairs({ ["CTRL + Print"] = "region", ["SUPER + Print"] = "monitor", ["ALT + Print"] = "all" }) do
+    hl.bind(key, function()
+        press = press + 1
+        hl.dispatch(hl.dsp.event("magpie-shot," .. press .. "," .. mode))
+        hl.dispatch(hl.dsp.exec_cmd("magpie shot " .. mode .. " " .. press))
+    end)
+end
+```
+
+And a layer rule, so that the compositor does not animate what already moves by itself. No blur here,
+or the frozen screen goes soft:
+
+```lua
+hl.layer_rule({ no_anim = true, match = { namespace = "magpie-snap(-preview)?" } })
+```
+
+### Settings
+
+In `~/.config/magpie/config.toml`:
+
+| | |
+|---|---|
+| `shot = "qml"` | or `"gtk"`, the tool from before v0.5.0 |
+| `shot_sound = true` | the click when a picture is saved |
+| `shot_animation = true` | `false` makes everything instant, as does turning animations off on the desktop |
 
 ---
 
@@ -164,7 +210,7 @@ before the key is let go, and the window underneath gets the release. That's how
 dismiss the dialog behind the clipboard, and how Enter left a newline in the editor.
 
 **Three sounds.** Opening is a click: seven milliseconds of noise, the kind you stop hearing.
-Copying is one short note. A screenshot gets a faint shutter tick and two soft bells, going up.
+Copying is one short note. A saved screenshot clicks like a shutter.
 None of them is ever waited for.
 
 ## 🚀 Running it
@@ -172,16 +218,21 @@ None of them is ever waited for.
 ```sh
 magpie view              # the clipboard window
 magpie shot [mode]       # screenshot: region (default), monitor, all
+magpie snap              # the screenshot process itself; its service starts it
 magpie search <query>    # find entries by their words
 magpie shots [query]     # the screenshot browser
 magpie ocr [n]           # read pictures nobody has read yet
 magpie stats             # what the store holds
 ```
 
-`systemd/` has two services, `magpie-window` for the clipboard and `magpie-view` for the screenshot
+`systemd/` has the services, `magpie-window` for the clipboard and `magpie-shot` for the screenshot
 tool, and the timers that feed them; `wl-paste --watch magpie store` catches every copy.
-`magpie-view` asks GTK for its GL renderer, which here redraws an arrow about twice as fast as
-Vulkan. If your graphics card disagrees, delete that line.
+`magpie-view` runs the old GTK halves and is only needed if you ask for one of them.
+
+The screenshot tool needs PySide6, layer-shell-qt, pycairo, numpy and Pillow. It takes the screen
+itself with a small piece of C, built on first use with `cc` and `wayland-scanner`; without them it
+asks `grim`. If its process is not there, `magpie shot` starts it, and if that fails too, the old
+tool takes the picture.
 
 The clipboard window needs PySide6 and layer-shell-qt, and Pygments for the colours in code. The old
 GTK window is still in there: put `window = "gtk"` into `~/.config/magpie/config.toml` and restart
@@ -200,9 +251,10 @@ answers and the sandbox is ignored in silence. *(The pictures here are planted. 
 ## ✅ Tests
 
 ```sh
-python -m pytest                  # 809 passed
+python -m pytest                  # 1042 passed
 tests/rig/up.sh                   # a nested Hyprland, for what only a real screen can tell
-tests/rig/run.sh bench.py         # the screenshot tool in there: sharpness and redraw times
+tests/rig/shot/run.sh hello.py    # the screenshot tool in there: does it all stand up
+tests/rig/run.sh bench.py         # the old one: sharpness and redraw times
 tests/rig/window/run.sh bench.py  # the clipboard, the same way
 python tests/nested/run.py 1.25   # real keys and a real mouse, on a desktop nobody is using
 ```
