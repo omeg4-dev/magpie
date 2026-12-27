@@ -137,6 +137,7 @@ class _Library:
         self.c.cap_open.restype = ctypes.c_void_p
         self.c.cap_close.argtypes = [ctypes.c_void_p]
         self.c.cap_fd.argtypes = [ctypes.c_void_p]
+        self.c.cap_rest.argtypes = [ctypes.c_void_p]
         self.c.cap_grab.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Out), ctypes.c_int, ctypes.c_int]
         self.handle = self.c.cap_open()
         if not self.handle:
@@ -163,6 +164,13 @@ class _Library:
         while len(self.maps) > 2 * max(1, count):
             del self.maps[min(self.maps)]
         return got
+
+    def rest(self) -> None:
+        """Both mappings of every buffer give their pages back to the memfd: a monitor's picture was counted twice."""
+        if self.handle:
+            self.c.cap_rest(self.handle)
+        for memory in self.maps.values():
+            memory.madvise(mmap.MADV_DONTNEED)
 
     def close(self) -> None:
         if self.handle:
@@ -253,7 +261,10 @@ class _Asked(threading.Thread):
         self.start()
 
     def run(self) -> None:
-        self.monitors = _monitors(hyprland("monitors"))
+        raw = hyprland("monitors")
+        if raw is None:
+            return
+        self.monitors = _monitors(raw)
         self.clients = hyprland("clients")
         self.cursor = hyprland("cursorpos")
 
@@ -283,6 +294,10 @@ class Source:
         except (OSError, ValueError) as error:
             _say(f"quick capture does not work yet ({error})")
         self.lib = lib
+
+    def rest(self) -> None:
+        if self.lib is not None and not self._warming.is_alive():
+            self.lib.rest()
 
     def grab(self) -> list[Shot]:
         self._warming.join(timeout=5)
@@ -321,7 +336,7 @@ class Source:
 
     def _monitors_by_process(self) -> list[dict]:
         try:
-            done = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=GRIM_S)
+            done = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=0.5)
             return _monitors(json.loads(done.stdout))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise grab.GrabError(f"Hyprland does not say which monitors there are: {error}") from error
@@ -365,6 +380,9 @@ class FakeSource:
     def __init__(self, folder) -> None:
         self.folder = Path(folder)
         self.layout = json.loads((self.folder / "layout.json").read_text())
+
+    def rest(self) -> None:
+        pass
 
     def grab(self) -> list[Shot]:
         shots = []

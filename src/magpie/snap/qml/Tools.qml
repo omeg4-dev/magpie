@@ -30,17 +30,24 @@ Item {
     Behavior on top_ { enabled: root.settled; NumberAnimation { duration: Kit.Theme.normal; easing.type: Easing.OutCubic } }
     Behavior on over { enabled: root.settled; NumberAnimation { duration: Kit.Theme.normal; easing.type: Easing.OutCubic } }
 
-    property real shown: 1                      // 0 -> 1 as the bar comes out of the edge
+    // Up to 1 as the bar comes out of the edge. It does not begin at 0: the first frame after letting go would show nothing.
+    property real shown: 1
     readonly property real slide: (spot.side === "below" ? -14 : 14) * (1 - shown)
-    NumberAnimation { id: entrance; target: root; property: "shown"; from: 0; to: 1; duration: Kit.Theme.normal; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
+    NumberAnimation { id: entrance; target: root; property: "shown"; from: 0.2; to: 1; duration: Kit.Theme.normal; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
     Timer { id: settle; interval: 60; onTriggered: root.settled = true }
 
     property bool history: false                // undo, redo and delete have had something to do: their room stays
     readonly property bool past: board.canUndo === true || board.canRedo === true || board.canDelete === true
     onPastChanged: if (past) history = true
 
+    // Saved or closed: the desktop is free again, so the tools go at once and do not wait for the picture to land.
+    property real gone: 0
+    NumberAnimation { id: farewell; target: root; property: "gone"; to: 1; duration: 90; easing.type: Easing.OutCubic }
+
     function arrive() {
         settled = false
+        farewell.stop()
+        gone = 0
         history = past
         ducked = false
         entrance.restart()
@@ -50,7 +57,13 @@ Item {
     // The cut-out goes away between two screenshots, and its place with it. Nothing may glide there, or back from there.
     Connections {
         target: snap
-        function onPhaseChanged() { if (snap.phase !== "edit") { settle.stop(); root.settled = false } }
+        function onPhaseChanged() {
+            if (snap.phase === "edit") return
+            settle.stop()
+            root.settled = false
+            if (ui.motion && snap.phase === "leave") farewell.restart()
+            else { farewell.stop(); root.gone = 1 }
+        }
     }
 
     // -- out of the way while drawing -------------------------------------------------------------------------------------
@@ -85,17 +98,19 @@ Item {
         objectName: "all"
         anchors.fill: parent
         enabled: !root.ducked
-        opacity: (root.ducked ? 0.25 : 1) * Math.min(1, root.shown * 1.4)
-        Behavior on opacity { enabled: root.settled; NumberAnimation { duration: Kit.Theme.quick } }
+        property real aside: root.ducked ? 0.25 : 1
+        Behavior on aside { enabled: root.settled; NumberAnimation { duration: Kit.Theme.quick } }
+        opacity: aside * Math.min(1, root.shown * 1.4) * (1 - root.gone)
 
         Options {
             id: strip
             objectName: "strip"
             dpr: root.dpr
             subject: root.subject
+            hang: root.over < 0.5 && root.spot.side === "below"
             note: tools.upState === "error" ? tools.upError : ""
             property real come: up ? 1 : 0
-            Behavior on come { NumberAnimation { duration: Kit.Theme.quick; easing.type: Easing.OutCubic } }
+            Behavior on come { enabled: root.settled; NumberAnimation { duration: Kit.Theme.quick; easing.type: Easing.OutCubic } }
             readonly property real under: bar.y + bar.height + 6 - (1 - come) * 6
             readonly property real above: bar.y - height - 6 + (1 - come) * 6
             x: root.snapped(Math.max(12, Math.min(root.width - width - 12, bar.x + (bar.width - width) / 2)))
@@ -114,9 +129,12 @@ Item {
             x: root.snapped(root.middle - width / 2)
             y: root.snapped(root.top_ + root.slide)
 
+            // The row puts 4 on both sides. An icon brings its own room with it; a filled box (the upscale well, Save) does not.
             component Divider: Item {
-                width: 8; height: 36
-                Rectangle { x: Math.round(3.5 * root.dpr) / root.dpr; y: 8; width: 1 / root.dpr; height: 20; color: Kit.Theme.clear(Kit.Theme.c.text, 0.14) }
+                property real before: 2
+                property real after: 2
+                width: before + after + 1 / root.dpr; height: 36
+                Rectangle { x: root.snapped(parent.before); y: 8; width: 1 / root.dpr; height: 20; color: Kit.Theme.clear(Kit.Theme.c.text, 0.14) }
             }
             component Tool: ToolButton {
                 property string name: ""
@@ -172,7 +190,7 @@ Item {
                     ToolButton { objectName: "redo"; icon: "redo"; hint: "Redo"; key: "Ctrl+Shift+Z"; live: board.canRedo === true; onClicked: board.redo() }
                     ToolButton { objectName: "delete"; icon: "trash"; hint: "Delete selected"; key: "Del"; live: board.canDelete === true; onClicked: board.remove() }
                 }
-                Divider { visible: upscaling.visible }
+                Divider { visible: upscaling.visible; after: 8 }
                 Rectangle {
                     id: upscaling
                     objectName: "upscaling"
@@ -185,14 +203,14 @@ Item {
                         x: 4
                         Item {
                             width: 24; height: 36
-                            Kit.Icon { anchors.centerIn: parent; name: "sparkle"; size: 16; tint: root.up.suggest ? Kit.Theme.c.accent : Kit.Theme.c.soft }
+                            Kit.Icon { x: root.snapped((parent.width - width) / 2); y: root.snapped((parent.height - height) / 2); name: "sparkle"; size: 16; tint: root.up.suggest ? Kit.Theme.c.accent : Kit.Theme.c.soft }
                         }
                         Repeater {
                             model: [2, 4]
                             ToolButton {
                                 required property int modelData
                                 objectName: "up" + modelData
-                                y: 4; width: 36; height: 28; radius: Kit.Theme.tileRadius
+                                y: 4; width: 36; height: 28; radius: Kit.Theme.tileRadius; pad: 12
                                 label: modelData + "×"
                                 live: modelData === 2 ? root.up.fits2 === true : root.up.fits4 === true
                                 tint: hovered ? Kit.Theme.c.text : root.up.suggest ? Kit.Theme.c.accent : Kit.Theme.c.soft
@@ -233,9 +251,9 @@ Item {
                     visible: tools.missing
                     height: 36; spacing: 8; leftPadding: 8; rightPadding: 4
                     Kit.Icon { anchors.verticalCenter: parent.verticalCenter; name: "warning"; size: 16; tint: Kit.Theme.c.gold }
-                    Kit.Label { objectName: "missing"; anchors.verticalCenter: parent.verticalCenter; text: "Drive missing, saves to Pictures"; font.pixelSize: Kit.Theme.small; color: Kit.Theme.c.gold }
+                    Kit.Label { objectName: "missing"; anchors.verticalCenter: parent.verticalCenter; text: "Drive missing, saves to Pictures"; font.pixelSize: Kit.Theme.small; color: Kit.Theme.c.text }
                 }
-                Divider {}
+                Divider { before: upscaling.visible && board.zoom !== undefined && Math.round(board.zoom) === 100 && !tools.missing ? 8 : 2 }
                 ToolButton { objectName: "close"; icon: "close"; hint: "Close"; key: "Esc"; onClicked: { tools.closePopup(); board.cancel() } }
                 Rectangle {
                     id: save
@@ -246,6 +264,8 @@ Item {
                     scale: press.pressed ? 0.96 : 1
                     Behavior on scale { NumberAnimation { duration: Kit.Theme.quick; easing.type: Easing.OutCubic } }
                     Behavior on width { enabled: root.settled; NumberAnimation { duration: Kit.Theme.normal; easing.type: Easing.OutCubic } }
+                    Item { id: saveAbove; width: save.width; y: -8 }
+                    Item { id: saveUnder; width: save.width; y: save.height + 56 }
                     Row {
                         anchors.centerIn: parent; spacing: 8
                         Kit.Icon { visible: !save.waits; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 16; tint: Kit.Theme.c.onAccent }
@@ -260,8 +280,9 @@ Item {
                         anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onContainsMouseChanged: {
                             if (typeof tips === "undefined") return
-                            if (containsMouse) tips.show(save, tools.destination ? "Save to " + tools.destination.replace(/^\/home\/[^\/]+/, "~") : "Save", "Enter", "top")
-                            else tips.hide(save)
+                            if (containsMouse) tips.show(save.mapToItem(null, 0, 0).y < 56 ? saveUnder : saveAbove,
+                                                         tools.destination ? "Save to " + tools.destination.replace(/^\/home\/[^\/]+/, "~") : "Save", "Enter", "top")
+                            else { tips.hide(saveAbove); tips.hide(saveUnder) }
                         }
                         onClicked: { tools.closePopup(); board.save() }
                     }
@@ -281,9 +302,9 @@ Item {
         property bool open: false
         property real at: 0
         property real come: open ? 1 : 0
-        Behavior on come { NumberAnimation { duration: Kit.Theme.quick; easing.type: Easing.OutCubic } }
+        Behavior on come { enabled: root.settled; NumberAnimation { duration: Kit.Theme.quick; easing.type: Easing.OutCubic } }
         y: at + (at < bar.y ? 8 : -8) * (1 - come)
-        opacity: come
+        opacity: come * (1 - root.gone)
         visible: come > 0.01
         enabled: open
     }

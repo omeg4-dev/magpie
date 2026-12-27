@@ -32,6 +32,24 @@ GROUPS = {
 ICONS = {RECENT: "🕘", **GROUPS}
 
 
+#: FreeType objects are shared between the workers (thumbnails, placing, sharpening). Only reading a glyph from the font is
+#: locked: scaling it, and above all the slow upscaler, run beside each other.
+FONTS = threading.Lock()
+
+
+def _one_at_a_time(read):
+    def native(platform, char):
+        with FONTS:
+            return read(platform, char)
+
+    native.locked = True
+    return native
+
+
+if not getattr(emoji.native, "locked", False):   # `sticker` and `sharpen` look the name up in their module when they run
+    emoji.native = _one_at_a_time(emoji.native)
+
+
 def square(image: Image.Image) -> Image.Image:
     """A sharpened glyph centred on a square at its own resolution (no resample)."""
     if image.width == image.height:
@@ -75,7 +93,7 @@ class Emojis(QtCore.QObject):
         self._asked: list[str] = []
         self._sharpening: set[tuple[str, str]] = set()
         self._holding = False
-        self._fonts = threading.Lock()           # FreeType objects are shared between the workers
+        self._resting, self._era = True, 0       # thumbnails ahead of time are drawn only while nothing is on the screen
         self._worker = ThreadPoolExecutor(1, "emoji-place")
         queued = QtCore.Qt.ConnectionType.QueuedConnection
         self._drawn.connect(self._arrived, queued)
@@ -165,8 +183,7 @@ class Emojis(QtCore.QObject):
         if found is None:
             def draw(char: str, platform=platform):
                 try:
-                    with self._fonts:
-                        return qimage(emoji.sticker(platform, char, THUMB))
+                    return qimage(emoji.sticker(platform, char, THUMB))
                 except OSError:
                     return None
 
@@ -195,17 +212,31 @@ class Emojis(QtCore.QObject):
 
     def prefetch(self) -> None:
         """The first screen of every group and the recent ones, while nothing else is going on."""
-        if self.platform is None:
+        if self.platform is None or not self._resting:
             return
-        queue = self._queue()
+        queue, era = self._queue(), self._era
 
         def gather() -> None:
             wanted = self.recents.items() + list(ICONS.values())
             for group in GROUPS:
                 wanted.extend(emoji.chars_in(group)[:PREFETCH])
-            queue.prefetch(wanted)
+            if era == self._era:
+                queue.prefetch(wanted)
+                if era != self._era:             # a screenshot began in between
+                    queue.forget_queue()
 
         threading.Thread(target=gather, name="emoji-prefetch", daemon=True).start()
+
+    def rest(self, on: bool) -> None:
+        """A screenshot begins (False) or nothing is on the screen any more (True)."""
+        self._resting = on
+        self._era += 1
+        if on:
+            self.prefetch()
+        else:
+            for queue in self._queues.values():  # what the picker asks for itself is asked anew when it opens
+                queue.forget_queue()
+            self._asked = []
 
     # -- choosing --------------------------------------------------------------------------------------------------------
 
@@ -231,8 +262,7 @@ class Emojis(QtCore.QObject):
                 if sharp is not None:
                     surface = from_pil(square(sharp))
                 else:
-                    with self._fonts:
-                        surface = from_pil(emoji.sticker(platform, char, PLACED))
+                    surface = from_pil(emoji.sticker(platform, char, PLACED))
                     soft = emoji.upscale_available()
             finally:
                 self._made.emit(turn, surface, char, platform.id, soft)

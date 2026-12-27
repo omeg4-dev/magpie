@@ -8,8 +8,11 @@ Item {
     property alias view: picture
     anchors.fill: parent
 
+    function detach() { stage = null }
+
     Board { id: picture; objectName: "view"; anchors.fill: parent; stage: editor.stage }
     Tools { id: tools_; anchors.fill: parent; stage: editor.stage; view: picture }
     Flight { id: flight; objectName: "flight"; stage: editor.stage; view: picture }
     Kit.Tips { id: tips; anchors.fill: parent }
+    Connections { target: snap; function onPhaseChanged() { if (snap.phase !== "edit" && tips.over) tips.hide(tips.over) } }
 }

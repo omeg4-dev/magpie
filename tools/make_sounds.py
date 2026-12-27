@@ -72,6 +72,21 @@ def click(seconds: float = 0.007, decay: float = 0.0013, hz: float = 2000.0) -> 
     return out
 
 
+def muffled(seconds: float, decay: float, level: float, seed: int, soft: float = 0.22) -> list[float]:
+    """A tick behind a cushion: noise with its hiss and its thump taken off, so it has no pitch at all."""
+    noise = random.Random(seed)
+    low = bass = 0.0
+    out = []
+    for i in range(int(RATE * seconds)):
+        low += soft * (noise.uniform(-1.0, 1.0) - low)
+        bass += 0.04 * (low - bass)
+        rise = min(1.0, i / (RATE * 0.0006))
+        out.append((low - bass) * rise * math.exp(-i / RATE / decay))
+    peak = max(map(abs, out))
+    fade = int(RATE * 0.004)                          # the file ends on silence, not on a step
+    return [v / peak * level * min(1.0, (len(out) - i) / fade) for i, v in enumerate(out)]
+
+
 def bell(hz: float, seconds: float, decay: float, level: float = LEVEL) -> list[float]:
     """A soft struck-bell note: a sine, a hushed octave and a hushed twelfth.
 
@@ -129,6 +144,10 @@ def main() -> None:
     write("shot", mix((0.0, click(0.006, 0.0011, 1600.0)),
                       (0.014, bell(783.99, 0.30, 0.085, 0.17)),
                       (0.085, bell(1174.66, 0.30, 0.10, 0.15))))
+    # Saving from the screenshot tool: a shutter heard from the next room. The mirror goes up, the curtain closes a
+    # little quieter, and that is all: under a tenth of a second, no note, nothing that asks to be listened to.
+    write("shutter", mix((0.0, muffled(0.022, 0.0040, 0.11, 7)),
+                         (0.046, muffled(0.030, 0.0055, 0.075, 19, 0.16))))
 
 
 if __name__ == "__main__":

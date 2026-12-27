@@ -19,7 +19,7 @@ from pathlib import Path
 
 __all__ = ["play", "file", "find_player", "PLAYERS", "SOUNDS"]
 
-SOUNDS = ("open", "copy", "shot")
+SOUNDS = ("open", "copy", "shot", "shutter")
 
 #: In order of preference. `pw-play` talks to PipeWire directly, which is what
 #: this desktop runs; the rest are for machines that do not.

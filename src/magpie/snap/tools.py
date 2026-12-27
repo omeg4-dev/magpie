@@ -119,7 +119,11 @@ class Tools(QtCore.QObject):
         asked = getattr(board, "asked", None)
         if asked is not None:
             asked.connect(self.asked)
-        QtCore.QTimer.singleShot(1200, self.emoji_.prefetch)   # after the first frames, off the critical path
+        # Thumbnails ahead of time: after the first frames, and again after every screenshot, never beside one (dragging stutters).
+        self._ahead = QtCore.QTimer(self, singleShot=True, interval=1200)
+        self._ahead.timeout.connect(lambda: self.emoji_.rest(True))
+        self.emoji_.rest(False)
+        self._ahead.start()
 
     # -- what QML reads ---------------------------------------------------------------------------------------------------
 
@@ -205,6 +209,14 @@ class Tools(QtCore.QObject):
             self._missing, self._destination = missing, folder
             self.missingChanged.emit()
 
+    def screen(self, phase: str) -> None:
+        """The conductor's phase: anything but idle means a screenshot is on the screen."""
+        if phase == "idle":
+            self._ahead.start()
+        else:
+            self._ahead.stop()
+            self.emoji_.rest(False)
+
     # -- popups and keys --------------------------------------------------------------------------------------------------
 
     def _set_popup(self, name: str) -> None:
@@ -256,15 +268,15 @@ class Tools(QtCore.QObject):
         if not pressed and key in self._eat:
             if not auto:
                 self._eat.discard(key)
-                if key == ESC:
+                if key == ESC or self._popup == "more":
                     self._set_popup("")
             return True
         if self._popup == "emoji":                # normally the search field has these; this is for when it has not
             if pressed and (key == ESC or key in ENTER):
                 self._eat.add(key)
             return True
-        if self._popup == "more" and pressed:
-            if key == ESC:
+        if self._popup == "more" and pressed:    # Enter closes the list, not the screenshot
+            if key == ESC or key in ENTER:
                 self._eat.add(key)
                 return True
             if key not in MODIFIERS:

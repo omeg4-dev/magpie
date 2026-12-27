@@ -5,6 +5,8 @@ It draws nothing and computes nothing. The parts it conducts are in CONTRACT.md.
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import subprocess
 import sys
 import traceback
@@ -23,12 +25,13 @@ MODES = ("region", "monitor", "all")
 NOWHERE = QtGui.QRegion(-20, -20, 4, 4)              # an empty region would mean "everywhere"
 
 
-class Stage:
+class Stage(QtCore.QObject):
     """One monitor: its surface, and what of the last grab belongs to it."""
 
     def __init__(self, conductor: "Conductor", screen: QtGui.QScreen, index: int) -> None:
+        super().__init__(conductor)
         self.conductor, self.screen, self.index, self.name = conductor, screen, index, screen.name()
-        self.dpr, self.shot, self.up = 1.0, None, False
+        self.dpr, self.shot, self.up, self._disposed = 1.0, None, False, False
         self.win: QtQuick.QQuickWindow = conductor.component.create(conductor.engine.rootContext())
         if self.win is None:
             raise RuntimeError(conductor.component.errorString())
@@ -39,8 +42,10 @@ class Stage:
         self.relay = Relay()
         self.relay.show.connect(self.win.show, QtCore.Qt.ConnectionType.QueuedConnection)
         self.relay.hide.connect(self.win.hide, QtCore.Qt.ConnectionType.QueuedConnection)
-        self.frames = 0
+        self.frames, self.drawn_once = 0, False
         self.win.frameSwapped.connect(self._swapped, QtCore.Qt.ConnectionType.QueuedConnection)
+        self.win.sceneGraphError.connect(self._graph_error)
+        self.screen.geometryChanged.connect(self._geometry)
         self.fit()
 
     def fit(self) -> None:
@@ -59,18 +64,47 @@ class Stage:
         self.win.setMask(QtGui.QRegion(QtCore.QRect(QtCore.QPoint(0, 0), self.win.size())) if on else NOWHERE)
 
     def show(self, on: bool) -> None:
-        if on != self.up:
+        if not self._disposed and on != self.up:
             self.up = on
             if on:
                 self.win.setProperty("arrived", False)
                 self.frames = 0
             (self.relay.show if on else self.relay.hide).emit()
 
+    @Slot()
     def _swapped(self) -> None:
+        if self._disposed:
+            return
         self.frames += 1
+        self.drawn_once = True
         if self.frames == 1 and self.up:
             self.win.setProperty("arrived", True)    # the untouched screen was there; now it may get dark
             self.conductor.drawn()
+
+    @Slot(object, str)
+    def _graph_error(self, _error, message: str) -> None:
+        if not self._disposed:
+            self.conductor.scene_error(message)
+
+    @Slot()
+    def _geometry(self, *_args) -> None:
+        if not self._disposed:
+            self.conductor._again.start()
+
+    def dispose(self) -> None:
+        if self._disposed:
+            return
+        self.show(False)
+        self._disposed = True
+        for sig, slot in ((self.win.frameSwapped, self._swapped),
+                          (self.win.sceneGraphError, self._graph_error),
+                          (self.screen.geometryChanged, self._geometry)):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self.win.deleteLater()
+        self.deleteLater()
 
 
 class Conductor(QtCore.QObject):
@@ -90,6 +124,7 @@ class Conductor(QtCore.QObject):
         self.editor: QtQuick.QQuickItem | None = None
         self.view: QtQuick.QQuickItem | None = None  # Board.qml, with the picture in it
         self.nothing_drawn = lambda: None            # app.py: the graphics card did not answer
+        self.scene_error = lambda _message: None
         self._dead = QtCore.QTimer(self, singleShot=True, interval=900)
         self._dead.timeout.connect(self._no_frame)
         self._hide = QtCore.QTimer(self, singleShot=True)
@@ -100,6 +135,8 @@ class Conductor(QtCore.QObject):
     def _set(self, phase: str) -> None:
         if phase != self._phase:
             self._phase = phase
+            # Collecting Python's garbage takes longer than a frame has. It can wait until the screen belongs to the desktop again.
+            gc.enable() if phase == "idle" else gc.disable()
             self.phaseChanged.emit()
             self.said.emit(phase)
 
@@ -132,23 +169,23 @@ class Conductor(QtCore.QObject):
 
     def make_stages(self) -> None:
         self.stages = [Stage(self, screen, n) for n, screen in enumerate(self.app.screens())]
-        for stage in self.stages:                    # another mode or scale: a surface keeps the one it was made for
-            stage.screen.geometryChanged.connect(lambda *_a: self._again.start())
 
     def _screens(self) -> None:
         """A monitor came or went. What is open belongs to a desktop that no longer exists."""
+        self._again.stop()
         self._abandon()
         if self.editor is not None:
             self.editor.setParentItem(None)
         old, self.stages = self.stages, []
         for stage in old:
-            stage.show(False)
-            stage.win.deleteLater()
+            stage.dispose()
         self.active = None
         if self.app.screens():
             self.make_stages()
             self._put_editor(self.stages[0])
             self.warm()
+        elif self.editor is not None:
+            QtCore.QMetaObject.invokeMethod(self.editor, "detach")
 
     def _put_editor(self, stage: Stage) -> None:
         if self.editor.property("stage") is not stage.win or self.editor.parentItem() is None:
@@ -160,9 +197,15 @@ class Conductor(QtCore.QObject):
         if self._phase != "idle":
             return
         for stage in self.stages:
-            stage.listen(False)
-            stage.show(True)
-        self._hide.start(450)
+            if not stage.drawn_once:
+                stage.listen(False)
+                stage.show(True)
+        if any(s.up for s in self.stages):
+            self._hide.start(450)
+
+    def warmed(self) -> bool:
+        """Every surface has drawn its first frame and, when nothing is asked of it, is off the screen again."""
+        return bool(self.stages) and all(s.drawn_once for s in self.stages) and not (self._phase == "idle" and self._hide.isActive())
 
     # -- the way in ---------------------------------------------------------------------------------------
 
@@ -179,6 +222,8 @@ class Conductor(QtCore.QObject):
             return
         if self._phase in ("grab", "edit"):
             return
+        if hasattr(self, "_again") and self._again.isActive():
+            self._screens()
         ours = any(stage.up for stage in self.stages)
         if ours:
             self._gone()                             # the last one was still on its way out
@@ -201,10 +246,10 @@ class Conductor(QtCore.QObject):
             alarm("Screenshot failed", str(error))
 
     def _start(self, mode: str, now: bool) -> None:
-        self.look.move(load().shot_animation and animations_on())
         self.shots = self.source.grab()
         if not self.shots:
             raise RuntimeError("no monitor gave a picture")
+        self.look.move(load().shot_animation and animations_on())
         self.said.emit("grabbed")
         focused = next((s for s in self.shots if s.focused), self.shots[0])
         if now:
@@ -234,11 +279,23 @@ class Conductor(QtCore.QObject):
     # -- choosing and editing ---------------------------------------------------------------------------------
 
     def _chosen(self, index: int, box) -> None:
-        self._edit(self.stages[index], None, tuple(int(v) for v in box))
+        with self._or_give_up():
+            self._edit(self.stages[index], None, tuple(int(v) for v in box))
 
     def _whole(self, index: int) -> None:
-        shot = self.stages[index].shot
-        self._edit(self.stages[index], None, (0, 0, shot.pw, shot.ph))
+        with self._or_give_up():
+            shot = self.stages[index].shot
+            self._edit(self.stages[index], None, (0, 0, shot.pw, shot.ph))
+
+    @contextlib.contextmanager
+    def _or_give_up(self):
+        """A part that fails must not leave a surface on the screen that holds the keyboard."""
+        try:
+            yield
+        except Exception as error:                   # noqa: BLE001
+            traceback.print_exc()
+            self._abandon()
+            alarm("Screenshot failed", str(error))
 
     def _edit(self, stage: Stage, picture, box) -> None:
         self.active = stage
@@ -253,9 +310,25 @@ class Conductor(QtCore.QObject):
         stage.listen(True)
         self._set("edit")
         self.choose.disarm()
-        for other in self.stages:
-            if other is not stage and other.up:
-                self._let_go(other)
+        others = [other for other in self.stages if other is not stage and other.up]
+        for other in others:
+            self._let_go(other)
+        if others and not stage.win.isActive():
+            self._take_keyboard(stage, self.turn)
+
+    def _take_keyboard(self, stage: Stage, turn: int) -> None:
+        """The keyboard was on another monitor's surface. Hyprland does not hand it over when that one lets go (Esc would reach
+        nobody); it gives it to a surface that asks anew, so this one stops asking for one commit and asks again."""
+        def still() -> bool:
+            return self._phase == "edit" and self.turn == turn and self.active is stage
+
+        def ask(on: bool) -> None:
+            if still():
+                stage.win.setProperty("keys", on)
+                stage.win.update()
+
+        ask(False)
+        QtCore.QTimer.singleShot(30, lambda: ask(True))
 
     # -- the way out --------------------------------------------------------------------------------------------
 
@@ -282,9 +355,10 @@ class Conductor(QtCore.QObject):
         for each in self.stages:
             self._let_go(each)
         self._set("leave")
-        renderer, items = self.board.renderer, self.board.items()
-        self.finish.go(renderer, items, stage, self.view)
         self._hide.start(1500)                       # `landed` comes much earlier; this is for the day it does not
+        with self._or_give_up():
+            renderer, items = self.board.renderer, self.board.items()
+            self.finish.go(renderer, items, stage, self.view)
 
     def _landed(self) -> None:
         if self._phase == "leave":
@@ -293,6 +367,7 @@ class Conductor(QtCore.QObject):
     def _gone(self) -> None:
         self._hide.stop()
         self._dead.stop()
+        self.turn += 1
         for stage in self.stages:
             stage.show(False)
             stage.listen(False)
@@ -305,8 +380,12 @@ class Conductor(QtCore.QObject):
         self.provider.drop("screen/")
         self.shots, self.active = [], None
         self._set("idle")
+        if self.stages and not all(s.drawn_once for s in self.stages):
+            QtCore.QTimer.singleShot(0, lambda: self._phase == "idle" and not self._hide.isActive() and self.warm())
 
     def _abandon(self) -> None:
+        if hasattr(self, "finish"):
+            self.finish.hide_now()
         self._gone()
 
     # -- keys, and a card that does not draw ------------------------------------------------------------------------

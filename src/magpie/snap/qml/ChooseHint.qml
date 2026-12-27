@@ -7,7 +7,8 @@ Item {
     width: card.width
     height: card.height
 
-    Kit.Shadow { x: -20; y: -14; width: card.width + 40; height: card.height + 40; radius: Kit.Theme.boxRadius; spread: 20 }
+    // Eight pieces: spread + radius may not be more than half the card's height, or their middles turn inside out and show as bands.
+    Kit.Shadow { x: -12; y: -8; width: card.width + 24; height: card.height + 24; radius: 10; spread: 12 }
     Rectangle {
         id: card
         width: line.width + 24; height: 44

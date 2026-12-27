@@ -111,8 +111,9 @@ static void r_global(void *d, struct wl_registry *r, uint32_t name, const char *
         for (int n = 0; n < OUTPUTS; n++) {
             struct output *o = &c->outputs[n];
             if (o->wl) continue;
-            o->global = name;
             o->wl = wl_registry_bind(r, name, &wl_output_interface, 4);
+            if (!o->wl) break;
+            o->global = name;
             wl_output_add_listener(o->wl, &output_events, o);
             break;
         }
@@ -151,7 +152,12 @@ static int pump(struct cap *c, double until) {
     }
     double left = until - clock_ms();
     int got = poll(&p, 1, left > 0 ? (int)left + 1 : 0);
-    if (got <= 0 || !(p.revents & (POLLIN | POLLERR | POLLHUP))) {
+    // A dead or closed socket reports at once for ever: give up now, not at the deadline.
+    if (got > 0 && ((p.revents & POLLNVAL) || ((p.revents & (POLLERR | POLLHUP)) && !(p.revents & POLLIN)))) {
+        wl_display_cancel_read(d);
+        return -1;
+    }
+    if (got <= 0 || !(p.revents & POLLIN)) {
         wl_display_cancel_read(d);
         if (got < 0 && errno != EINTR) return -1;
         return clock_ms() < until ? 1 : 0;
@@ -166,6 +172,7 @@ static const struct wl_callback_listener sync_events = {sync_done};
 static int roundtrip(struct cap *c, double until) {
     int done = 0, r = 1;
     struct wl_callback *cb = wl_display_sync(c->display);
+    if (!cb) return -1;
     wl_callback_add_listener(cb, &sync_events, &done);
     while (!done && r > 0) r = pump(c, until);
     wl_callback_destroy(cb);
@@ -176,7 +183,7 @@ static int roundtrip(struct cap *c, double until) {
 static int up_to_date(struct cap *c, double until) {
     if (!c->display) {
         if (!(c->display = wl_display_connect(NULL))) return -1;
-        c->registry = wl_display_get_registry(c->display);
+        if (!(c->registry = wl_display_get_registry(c->display))) return -1;
         wl_registry_add_listener(c->registry, &registry_events, c);
     }
     for (int round = 0; round < 3; round++) {
@@ -222,8 +229,11 @@ static int fit_buffer(struct cap *c, struct output *o, struct buffer *b) {
     void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd, 0);
     if (map == MAP_FAILED) { close(fd); return -1; }
     struct wl_shm_pool *pool = wl_shm_create_pool(c->shm, fd, size);
-    b->wl = wl_shm_pool_create_buffer(pool, 0, o->width, o->height, stride, format);
-    wl_shm_pool_destroy(pool);
+    if (pool) {
+        b->wl = wl_shm_pool_create_buffer(pool, 0, o->width, o->height, stride, format);
+        wl_shm_pool_destroy(pool);
+    }
+    if (!b->wl) { munmap(map, size); close(fd); return -1; }
     b->map = map; b->size = size; b->fd = fd; b->width = o->width; b->height = o->height; b->format = format; b->serial = ++serials;
     return 0;
 }
@@ -272,7 +282,9 @@ static int shoot(struct cap *c, double until) {
         if (o->transform) continue;
         // A new session every time: a later frame of an old one may wait until something on the screen changes.
         o->source = ext_output_image_capture_source_manager_v1_create_source(c->sources, o->wl);
+        if (!o->source) continue;
         o->session = ext_image_copy_capture_manager_v1_create_session(c->copies, o->source, 0);
+        if (!o->session) continue;
         ext_image_copy_capture_session_v1_add_listener(o->session, &session_events, o);
     }
     int r = 1;
@@ -284,6 +296,7 @@ static int shoot(struct cap *c, double until) {
         struct buffer *b = &o->buffers[c->turn];
         if (fit_buffer(c, o, b)) continue;
         o->frame = ext_image_copy_capture_session_v1_create_frame(o->session);
+        if (!o->frame) continue;
         ext_image_copy_capture_frame_v1_add_listener(o->frame, &frame_events, o);
         ext_image_copy_capture_frame_v1_attach_buffer(o->frame, b->wl);
         ext_image_copy_capture_frame_v1_damage_buffer(o->frame, 0, 0, o->width, o->height);
@@ -309,6 +322,13 @@ void cap_close(struct cap *c) {
 }
 
 int cap_fd(struct cap *c) { return c->display ? wl_display_get_fd(c->display) : -1; }
+
+// Nothing is going on: the pages of the buffers leave this mapping. What is in them stays in the memfd.
+void cap_rest(struct cap *c) {
+    for (int n = 0; n < OUTPUTS; n++)
+        for (int i = 0; i < 2; i++)
+            if (c->outputs[n].buffers[i].map) madvise(c->outputs[n].buffers[i].map, c->outputs[n].buffers[i].size, MADV_DONTNEED);
+}
 
 // Fills one entry per monitor and returns how many, or: -1 no connection or no answer, -2 the compositor cannot capture.
 int cap_grab(struct cap *c, struct cap_out *out, int max, int timeout_ms) {

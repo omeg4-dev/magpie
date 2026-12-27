@@ -53,16 +53,17 @@ Item {
             lost.stop()
             const next = Qt.rect(side.bx / dpr, side.by / dpr, side.bw / dpr, side.bh / dpr)
             if (kind === 1 && was === 1 && ui.motion && seen) {
-                const here = shown
+                // A copy: `shown` itself would be read again after `way` is back at 0, and give the start of the last spring.
+                const here = Qt.rect(shown.x, shown.y, shown.width, shown.height)
                 spring.stop()
                 way = 0
                 from = here
                 to = next
                 spring.start()
             } else {
+                // While dragging: one write, and `shown` is `to` itself. No easing and nothing else to work out per move.
                 spring.stop()
                 way = 1
-                from = next
                 to = next
             }
             was = kind
@@ -90,11 +91,13 @@ Item {
     }
 
     // Cross lines where there is nothing to take, one screen pixel wide, through the pixel the loupe names.
+    // Unseen they follow nothing: the ternary leaves the pointer out of their bindings.
     Item {
+        id: lines
         anchors.fill: parent
         visible: root.chrome && root.side.here && !root.holed && !choose.dragging
-        Rectangle { x: root.side.ix / root.dpr; width: root.pix; height: parent.height; color: Qt.rgba(1, 1, 1, 0.4) }
-        Rectangle { y: root.side.iy / root.dpr; height: root.pix; width: parent.width; color: Qt.rgba(1, 1, 1, 0.4) }
+        Rectangle { x: lines.visible ? root.side.ix / root.dpr : 0; width: root.pix; height: parent.height; color: Qt.rgba(1, 1, 1, 0.4) }
+        Rectangle { y: lines.visible ? root.side.iy / root.dpr : 0; height: root.pix; width: parent.width; color: Qt.rgba(1, 1, 1, 0.4) }
     }
 
     // A light line outside and the accent inside: visible on a white page and on a black one.
@@ -137,13 +140,12 @@ Item {
         }
         x: across
         y: {
-            const below = box.y + box.height + 10, above = box.y - height - 10, inside = box.y + box.height - height - 10
-            const fits = []
-            if (below + height < root.height - 6) fits.push(below)
-            if (above > 6) fits.push(above)
-            fits.push(Math.max(6, Math.min(root.height - height - 6, inside)))
-            const free = fits.find(t => clear(t))
-            return root.snap(free === undefined ? fits[0] : free)
+            const below = box.y + box.height + 10, above = box.y - height - 10
+            const under = below + height < root.height - 6, over = above > 6
+            if (under && clear(below)) return root.snap(below)
+            if (over && clear(above)) return root.snap(above)
+            const inside = Math.max(6, Math.min(root.height - height - 6, box.y + box.height - height - 10))
+            return root.snap(clear(inside) ? inside : under ? below : over ? above : inside)
         }
     }
 
@@ -188,10 +190,11 @@ Item {
     ChooseHint {
         objectName: "hint"
         x: root.snap((root.width - width) / 2)
-        y: 34
+        y: root.snap(34)
         readonly property bool wanted: root.chrome && choose.hint && root.side.here
         opacity: wanted ? 1 : 0
         visible: opacity > 0
-        Behavior on opacity { enabled: root.visible; NumberAnimation { duration: ui.motion ? (choose.hint ? 190 : 90) : 0 } }
+        // By where it is going: `choose.hint` itself may not have reached this binding yet when the fade starts.
+        Behavior on opacity { id: fade; enabled: root.visible; NumberAnimation { duration: ui.motion ? (fade.targetValue > 0 ? 190 : 90) : 0 } }
     }
 }

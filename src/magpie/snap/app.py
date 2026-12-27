@@ -6,6 +6,8 @@ the second way for the key. Losing the card is handled as in the clipboard windo
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
 import signal
 import socket
@@ -13,9 +15,9 @@ import sys
 import time
 from pathlib import Path
 
-from ..window.app import AGAIN_MS, DONE, SOFTWARE, Ear, Relay, lean  # sets Qt's environment, so it comes first
 from PySide6 import QtCore, QtDBus, QtGui, QtQml  # noqa: E402
 
+from ..window.app import AGAIN_MS, DONE, SOFTWARE, Ear, Relay, lean  # sets Qt's environment, so it comes first
 from ..window.client import clean, command
 from . import client
 from .board import Board
@@ -28,6 +30,19 @@ from .tools import Tools
 
 QML = Path(__file__).with_name("qml")
 EVENT = b"custom>>magpie-shot,"
+REST_MS = 10_000                                 # this long after the last screenshot, memory goes back
+
+
+def frugal() -> None:
+    """Pictures of a whole monitor come and go here, on several threads. Left alone, malloc learns to keep blocks of that size
+    in one heap per thread, and the process stays hundreds of megabytes big. Blocks of that size are mapped and unmapped instead;
+    the pieces of a mark, made anew in every frame of a drag, stay below the limit, because fresh pages cost a millisecond."""
+    try:
+        libc = ctypes.CDLL(None)
+        libc.mallopt(-3, 8_000_000)              # M_MMAP_THRESHOLD, just under 1920x1080x4; it also stops moving
+        libc.mallopt(-8, 4)                      # M_ARENA_MAX
+    except (OSError, AttributeError):
+        pass
 
 
 class Desk(QtCore.QObject):
@@ -38,26 +53,75 @@ class Desk(QtCore.QObject):
     def __init__(self) -> None:
         super().__init__()
         self.sock, self.notifier, self.rest = None, None, b""
-        self.again = QtCore.QTimer(self, singleShot=True, interval=1000)
+        self.again = QtCore.QTimer(self, singleShot=True, interval=500)
         self.again.timeout.connect(self.connect_)
         self.connect_()
 
+    def _drop(self) -> None:
+        if self.notifier is not None:
+            self.notifier.setEnabled(False)
+            self.notifier.deleteLater()
+            self.notifier = None
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+    def _candidates(self, runtime: str) -> list[str]:
+        found: list[str] = []
+        sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+        if sig:
+            found.append(sig)
+        display = os.path.basename(os.environ.get("WAYLAND_DISPLAY", ""))
+        hypr_dir = Path(runtime) / "hypr"
+        if display and hypr_dir.is_dir():
+            matched = []
+            for entry in hypr_dir.iterdir():
+                if entry.name == sig or not entry.is_dir():
+                    continue
+                lock = entry / "hyprland.lock"
+                try:
+                    lines = lock.read_text().splitlines()
+                except OSError:
+                    continue
+                if len(lines) >= 2 and lines[1].strip() == display and (entry / ".socket2.sock").exists():
+                    try:
+                        matched.append((lock.stat().st_mtime, entry.name))
+                    except OSError:
+                        matched.append((0.0, entry.name))
+            for _mtime, name in sorted(matched, reverse=True):
+                found.append(name)
+        return found
+
     def connect_(self) -> None:
-        signature, runtime = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), os.environ.get("XDG_RUNTIME_DIR")
-        if not signature or not runtime:
+        self._drop()
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        if not runtime:
             return
-        try:
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.connect(f"{runtime}/hypr/{signature}/.socket2.sock")
-            self.sock.setblocking(False)
-        except OSError:
-            self.again.start()
+        for sig in self._candidates(runtime):
+            sock = None
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.connect(f"{runtime}/hypr/{sig}/.socket2.sock")
+                sock.setblocking(False)
+            except OSError:
+                if sock is not None:
+                    sock.close()
+                continue
+            self.sock = sock
+            if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") != sig and (Path(runtime) / "hypr" / sig / ".socket.sock").exists():
+                os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+            self.rest = b""
+            self.notifier = QtCore.QSocketNotifier(self.sock.fileno(), QtCore.QSocketNotifier.Type.Read, self)
+            self.notifier.activated.connect(self._read)
             return
-        self.rest = b""
-        self.notifier = QtCore.QSocketNotifier(self.sock.fileno(), QtCore.QSocketNotifier.Type.Read, self)
-        self.notifier.activated.connect(self._read)
+        self.again.start()
 
     def _read(self, *_args) -> None:
+        if self.sock is None:
+            return
         try:
             part = self.sock.recv(65536)
         except BlockingIOError:
@@ -65,8 +129,7 @@ class Desk(QtCore.QObject):
         except OSError:
             part = b""
         if not part:
-            self.notifier.setEnabled(False)
-            self.sock.close()
+            self._drop()
             self.again.start()
             return
         *lines, self.rest = (self.rest + part).split(b"\n")
@@ -87,11 +150,17 @@ class Door(QtCore.QObject):
         # Answer first: a key press must not wait for the picture, and `gdbus` waits for the answer.
         QtCore.QTimer.singleShot(0, lambda: self.program.snap.trigger(mode, press))
 
+    @QtCore.Slot(result=str)
+    def State(self) -> str:
+        """How the process is, as JSON. It grabs nothing, shows nothing and is no key press."""
+        return json.dumps(self.program.state())
+
 
 class Program:
     door_kind = Door                                 # the tests bring one that also answers questions
 
     def __init__(self, source=None) -> None:
+        frugal()
         self.app = QtGui.QGuiApplication(["magpie"])
         self.app.setDesktopFileName("magpie")
         self.app.setQuitOnLastWindowClosed(False)
@@ -108,10 +177,14 @@ class Program:
         root = self.engine.rootContext()
         for name, thing in (("ui", self.look), ("snap", self.snap), ("choose", self.choose), ("board", self.board), ("tools", self.tools), ("finish", self.finish)):
             root.setContextProperty(name, thing)
+        self._falling = False
+        self.snap.phaseChanged.connect(lambda: self.tools.screen(self.snap.phase))
+        self._rest = QtCore.QTimer(singleShot=True, interval=REST_MS)
+        self._rest.timeout.connect(self.rest)
+        self.snap.phaseChanged.connect(lambda: self._rest.start() if self.snap.phase == "idle" else self._rest.stop())
         self.snap.build(QML, self.choose, self.board, self.tools, self.finish)
         self.snap.nothing_drawn = lambda: self.fall("nothing was drawn")
-        for stage in self.snap.stages:
-            stage.win.sceneGraphError.connect(lambda _e, message: self.fall(message))
+        self.snap.scene_error = self.fall
         self.desk = Desk()
         self.desk.pressed.connect(self.snap.trigger)
         self.again = QtCore.QTimer(singleShot=True, interval=AGAIN_MS)
@@ -133,11 +206,38 @@ class Program:
             time.sleep(0.05)
         return False
 
+    def state(self) -> dict:
+        source, desk = self.snap.source, self.desk
+        loading = getattr(source, "_warming", None)
+        warm = (self.snap.warmed() and not (loading and loading.is_alive())
+                and not self.finish._warming.isActive() and not self.finish._cooling.isActive())
+        return {"phase": self.snap.phase, "warm": warm, "events": bool(desk.notifier and desk.notifier.isEnabled()),
+                "capture": "quick" if getattr(source, "lib", None) else "grim",
+                "monitors": [stage.name for stage in self.snap.stages], "pid": os.getpid()}
+
+    # -- while nobody is looking -----------------------------------------------------------------------------
+
+    def rest(self) -> None:
+        """Takes a few milliseconds, once, long after the last key; the next press does not wait for any of it."""
+        if self.snap.phase != "idle" or self.finish.busy() or (self.finish.card is not None and self.finish.card.up):
+            self._rest.start()
+            return
+        rest = getattr(self.snap.source, "rest", None)
+        if rest is not None:
+            rest()
+        for stage in self.snap.stages:
+            stage.win.releaseResources()
+        try:
+            ctypes.CDLL(None).malloc_trim(0)
+        except (OSError, AttributeError):
+            pass
+
     # -- the graphics card -----------------------------------------------------------------------------------
 
     def fall(self, why: str) -> None:
-        if SOFTWARE:
+        if SOFTWARE or self._falling:
             return
+        self._falling = True
         print(f"magpie shot: the graphics card is gone ({why.strip()}), going on in software", file=sys.stderr, flush=True)
         # What was on the screen is lost with the card. The key was pressed for a picture, so there will be one.
         busy = self.snap.phase in ("grab", "choose", "edit")
@@ -150,6 +250,7 @@ class Program:
         self._become({})
 
     def _become(self, more: dict[str, str]) -> None:
+        self.finish.wait()
         env = {k: v for k, v in os.environ.items() if k not in ("MAGPIE_SOFTWARE", "MAGPIE_SHOOT", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND")}
         if self.ear:
             self.ear.leave()
